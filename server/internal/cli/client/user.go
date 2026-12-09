@@ -13,6 +13,7 @@ type UserCreateRequest struct {
 	Username    string  `json:"username"`
 	Email       string  `json:"email"`
 	Password    string  `json:"password"`
+	Role        string  `json:"role,omitempty"`
 	Description *string `json:"description,omitempty"`
 }
 
@@ -21,7 +22,19 @@ type UserUpdateRequest struct {
 	Username    *string `json:"username,omitempty"`
 	Email       *string `json:"email,omitempty"`
 	Description *string `json:"description,omitempty"`
+	Role        *string `json:"role,omitempty"`
 	IsActive    *bool   `json:"is_active,omitempty"`
+}
+
+// ChangePasswordRequest is the request body for POST /auth/change-password.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// ResetPasswordRequest is the request body for POST /users/{user_id}/password.
+type ResetPasswordRequest struct {
+	NewPassword string `json:"new_password"`
 }
 
 // TokenCreateRequest is the request body for POST /users/{user_id}/tokens.
@@ -95,4 +108,14 @@ func (c *Client) CreateUserToken(ctx context.Context, userID string, req TokenCr
 // RevokeUserToken returns DELETE /users/{user_id}/tokens/{token_id}.
 func (c *Client) RevokeUserToken(ctx context.Context, userID, tokenID string) error {
 	return c.delete(ctx, fmt.Sprintf("/api/v1/users/%s/tokens/%s", userID, tokenID))
+}
+
+// ChangePassword rotates the currently authenticated user's password.
+func (c *Client) ChangePassword(ctx context.Context, req ChangePasswordRequest) error {
+	return c.post(ctx, "/api/v1/auth/change-password", req, nil)
+}
+
+// ResetUserPassword resets a user's password (admin only).
+func (c *Client) ResetUserPassword(ctx context.Context, userID string, req ResetPasswordRequest) error {
+	return c.post(ctx, fmt.Sprintf("/api/v1/users/%s/password", userID), req, nil)
 }

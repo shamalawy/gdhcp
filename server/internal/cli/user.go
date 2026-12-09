@@ -21,6 +21,7 @@ func newUserCmd(flags *persistentFlags) *cobra.Command {
 	cmd.AddCommand(newUserGetCmd(flags))
 	cmd.AddCommand(newUserCreateCmd(flags))
 	cmd.AddCommand(newUserUpdateCmd(flags))
+	cmd.AddCommand(newUserSetPasswordCmd(flags))
 	cmd.AddCommand(newUserDeleteCmd(flags))
 	cmd.AddCommand(newUserTokenCmd(flags))
 	return cmd
@@ -75,7 +76,7 @@ func newUserGetCmd(flags *persistentFlags) *cobra.Command {
 }
 
 func newUserCreateCmd(flags *persistentFlags) *cobra.Command {
-	var username, email, password, description string
+	var username, email, password, role, description string
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a user (admin only)",
@@ -84,7 +85,7 @@ func newUserCreateCmd(flags *persistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := client.UserCreateRequest{Username: username, Email: email, Password: password}
+			req := client.UserCreateRequest{Username: username, Email: email, Password: password, Role: role}
 			if description != "" {
 				req.Description = &description
 			}
@@ -98,6 +99,7 @@ func newUserCreateCmd(flags *persistentFlags) *cobra.Command {
 	cmd.Flags().StringVar(&username, "username", "", "Username (required)")
 	cmd.Flags().StringVar(&email, "email", "", "Email (required)")
 	cmd.Flags().StringVar(&password, "password", "", "Initial password (required; prefer piping this in over a literal flag on shared machines)")
+	cmd.Flags().StringVar(&role, "role", "viewer", "Role: admin|operator|viewer")
 	cmd.Flags().StringVar(&description, "description", "", "Description")
 	cmd.MarkFlagRequired("username")
 	cmd.MarkFlagRequired("email")
@@ -106,7 +108,7 @@ func newUserCreateCmd(flags *persistentFlags) *cobra.Command {
 }
 
 func newUserUpdateCmd(flags *persistentFlags) *cobra.Command {
-	var username, email, description string
+	var username, email, role, description string
 	var active bool
 	cmd := &cobra.Command{
 		Use:   "update <user-id>",
@@ -121,6 +123,7 @@ func newUserUpdateCmd(flags *persistentFlags) *cobra.Command {
 				Username:    common.StringFlagPtr(cmd, "username"),
 				Email:       common.StringFlagPtr(cmd, "email"),
 				Description: common.StringFlagPtr(cmd, "description"),
+				Role:        common.StringFlagPtr(cmd, "role"),
 				IsActive:    common.BoolFlagPtr(cmd, "active"),
 			}
 			u, err := rc.client.UpdateUser(rc.ctx, args[0], req)
@@ -132,8 +135,38 @@ func newUserUpdateCmd(flags *persistentFlags) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&username, "username", "", "New username")
 	cmd.Flags().StringVar(&email, "email", "", "New email")
+	cmd.Flags().StringVar(&role, "role", "", "New role: admin|operator|viewer")
 	cmd.Flags().StringVar(&description, "description", "", "New description")
 	cmd.Flags().BoolVar(&active, "active", true, "Activate or deactivate the user")
+	return cmd
+}
+
+func newUserSetPasswordCmd(flags *persistentFlags) *cobra.Command {
+	var password string
+	cmd := &cobra.Command{
+		Use:   "set-password <user-id>",
+		Short: "Set a user's password (admin only)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rc, err := newRunContext(flags)
+			if err != nil {
+				return err
+			}
+			if password == "" {
+				var perr error
+				password, perr = promptPassword(cmd.InOrStdin(), cmd.OutOrStdout(), "New password: ")
+				if perr != nil {
+					return fmt.Errorf("set-password: read password: %w", perr)
+				}
+			}
+			if err := rc.client.ResetUserPassword(rc.ctx, args[0], client.ResetPasswordRequest{NewPassword: password}); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "password updated for user %s\n", args[0])
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&password, "password", "", "New password (prompted without echo if omitted)")
 	return cmd
 }
 

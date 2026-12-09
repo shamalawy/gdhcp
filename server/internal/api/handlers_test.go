@@ -9,10 +9,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/shamalawy/gdhcp/server/internal/config"
@@ -528,4 +530,172 @@ func TestReservation_BindingKeyCanonicalisation(t *testing.T) {
 			t.Logf("status = %d, want 400", rec.Code)
 		}
 	})
+}
+
+func TestAuth_MeAndChangePassword(t *testing.T) {
+	h, st := newTestServer()
+	seedUserWithPassword(t, st, "admin", "admin", models.RoleAdmin)
+
+	loginRec := doRequest(t, h, http.MethodPost, "/api/v1/auth/login", "", loginRequest{Username: "admin", Password: "admin"})
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status = %d, body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	loginResp := decodeJSON[tokenResponse](t, loginRec)
+	if !loginResp.IsDefaultPassword {
+		t.Fatal("expected is_default_password=true for seeded admin/admin")
+	}
+
+	meRec := doRequest(t, h, http.MethodGet, "/api/v1/auth/me", loginResp.Token, nil)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("/auth/me status = %d, body=%s", meRec.Code, meRec.Body.String())
+	}
+	me := decodeJSON[currentUserResponse](t, meRec)
+	if !me.IsDefaultPassword || me.Username != "admin" {
+		t.Fatalf("unexpected /auth/me payload: %+v", me)
+	}
+
+	// Reject wrong current password
+	badRec := doRequest(t, h, http.MethodPost, "/api/v1/auth/change-password", loginResp.Token, changePasswordRequest{
+		CurrentPassword: "wrong",
+		NewPassword:     "Str0ngPass!",
+	})
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong current password status = %d, want 400", badRec.Code)
+	}
+
+	// Reject short password
+	shortRec := doRequest(t, h, http.MethodPost, "/api/v1/auth/change-password", loginResp.Token, changePasswordRequest{
+		CurrentPassword: "admin",
+		NewPassword:     "short",
+	})
+	if shortRec.Code != http.StatusBadRequest {
+		t.Fatalf("short password status = %d, want 400", shortRec.Code)
+	}
+
+	// Valid password rotation
+	okRec := doRequest(t, h, http.MethodPost, "/api/v1/auth/change-password", loginResp.Token, changePasswordRequest{
+		CurrentPassword: "admin",
+		NewPassword:     "Str0ngPass!",
+	})
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("change-password status = %d, body=%s", okRec.Code, okRec.Body.String())
+	}
+
+	// Audit log must redact current_password and new_password
+	for _, entry := range st.auditLogs {
+		for k, ch := range entry.Changes {
+			if (k == "current_password" || k == "new_password") && ch.New != "***redacted***" {
+				t.Fatalf("audit field %s was not redacted: %v", k, ch.New)
+			}
+		}
+	}
+
+	// /auth/me now reports is_default_password=false
+	meAfter := decodeJSON[currentUserResponse](t, doRequest(t, h, http.MethodGet, "/api/v1/auth/me", loginResp.Token, nil))
+	if meAfter.IsDefaultPassword {
+		t.Fatal("expected is_default_password=false after rotation")
+	}
+
+	// Old password fails, new password succeeds with is_default_password=false
+	oldLogin := doRequest(t, h, http.MethodPost, "/api/v1/auth/login", "", loginRequest{Username: "admin", Password: "admin"})
+	if oldLogin.Code != http.StatusUnauthorized {
+		t.Fatalf("old password still accepted: %d", oldLogin.Code)
+	}
+	newLogin := doRequest(t, h, http.MethodPost, "/api/v1/auth/login", "", loginRequest{Username: "admin", Password: "Str0ngPass!"})
+	if newLogin.Code != http.StatusOK {
+		t.Fatalf("new password login failed: %d", newLogin.Code)
+	}
+	if decodeJSON[tokenResponse](t, newLogin).IsDefaultPassword {
+		t.Fatal("expected is_default_password=false on new login")
+	}
+}
+
+func TestUsers_AdminResetPartialUpdateGuardsAndLiveJWT(t *testing.T) {
+	h, st := newTestServer()
+	adminToken := loginAs(t, h, st, "admin1", models.RoleAdmin)
+	opToken := loginAs(t, h, st, "op1", models.RoleOperator)
+	adminID := st.usersByUN["admin1"]
+	opID := st.usersByUN["op1"]
+
+	// Non-admin cannot reset password
+	forb := doRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/password", opID), opToken, map[string]string{"new_password": "NewPassword123"})
+	if forb.Code != http.StatusForbidden {
+		t.Fatalf("operator password reset status = %d, want 403", forb.Code)
+	}
+
+	// Admin resets operator password
+	resetRec := doRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/password", opID), adminToken, map[string]string{"new_password": "NewPassword123"})
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("admin password reset status = %d, body=%s", resetRec.Code, resetRec.Body.String())
+	}
+
+	// Self-lockout & last-admin guards
+	if rec := doRequest(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/users/%d", adminID), adminToken, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self delete status = %d, want 400", rec.Code)
+	}
+	if rec := doRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/users/%d", adminID), adminToken, map[string]any{"is_active": false}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self deactivate status = %d, want 400", rec.Code)
+	}
+	if rec := doRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/users/%d", adminID), adminToken, map[string]any{"role": "viewer"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self demote status = %d, want 400", rec.Code)
+	}
+
+	// Create a second admin and verify last-admin guard prevents removing the only active admin
+	admin2 := seedUserWithPassword(t, st, "admin2", "password123", models.RoleAdmin)
+	if rec := doRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/users/%d", admin2.ID), adminToken, map[string]any{"is_active": false}); rec.Code != http.StatusOK {
+		t.Fatalf("deactivate second admin status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Partial update on operator (only is_active=false) works and immediately invalidates opToken
+	deactRec := doRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/users/%d", opID), adminToken, map[string]any{"is_active": false})
+	if deactRec.Code != http.StatusOK {
+		t.Fatalf("partial deactivate status = %d, body=%s", deactRec.Code, deactRec.Body.String())
+	}
+	staleRec := doRequest(t, h, http.MethodGet, "/api/v1/vrfs", opToken, nil)
+	if staleRec.Code != http.StatusUnauthorized {
+		t.Fatalf("deactivated user's JWT status = %d, want 401", staleRec.Code)
+	}
+
+	// Empty token list returns [] instead of null
+	tokListRec := doRequest(t, h, http.MethodGet, fmt.Sprintf("/api/v1/users/%d/tokens", adminID), adminToken, nil)
+	if tokListRec.Code != http.StatusOK {
+		t.Fatalf("list tokens status = %d, body=%s", tokListRec.Code, tokListRec.Body.String())
+	}
+	if strings.TrimSpace(tokListRec.Body.String()) != "[]" {
+		t.Fatalf("empty token list body = %s, want []", tokListRec.Body.String())
+	}
+
+	// Token revocation checks user ownership
+	tokCreate := doRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/tokens", adminID), adminToken, map[string]string{"description": "ci"})
+	if tokCreate.Code != http.StatusCreated {
+		t.Fatalf("create token status = %d", tokCreate.Code)
+	}
+	createdTok := decodeJSON[models.APITokenCreated](t, tokCreate)
+	wrongUserRevoke := doRequest(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/users/%d/tokens/%d", opID, createdTok.ID), adminToken, nil)
+	if wrongUserRevoke.Code != http.StatusNotFound {
+		t.Fatalf("revoking another user's token status = %d, want 404", wrongUserRevoke.Code)
+	}
+}
+
+func TestAuditLog_AdminOnlyAndActionFilter(t *testing.T) {
+	h, st := newTestServer()
+	adminToken := loginAs(t, h, st, "admin1", models.RoleAdmin)
+	opToken := loginAs(t, h, st, "op1", models.RoleOperator)
+	viewerToken := loginAs(t, h, st, "viewer1", models.RoleViewer)
+
+	if rec := doRequest(t, h, http.MethodGet, "/api/v1/audit/log", viewerToken, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer /audit/log status = %d, want 403", rec.Code)
+	}
+	if rec := doRequest(t, h, http.MethodGet, "/api/v1/audit/log", opToken, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("operator /audit/log status = %d, want 403", rec.Code)
+	}
+	rec := doRequest(t, h, http.MethodGet, "/api/v1/audit/log?action=login", adminToken, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin /audit/log?action=login status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	// Bare ?filter=login backwards compatibility
+	recBare := doRequest(t, h, http.MethodGet, "/api/v1/audit/log?filter=login", adminToken, nil)
+	if recBare.Code != http.StatusOK {
+		t.Fatalf("admin /audit/log?filter=login status = %d, body=%s", recBare.Code, recBare.Body.String())
+	}
 }

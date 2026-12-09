@@ -86,6 +86,17 @@ func (p *Postgres) UpdateUser(ctx context.Context, user *models.User) error {
 	return nil
 }
 
+func (p *Postgres) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, passwordHash)
+	if err != nil {
+		return mapWriteError(err, "update user password")
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("store: update user password %d: %w", userID, models.ErrNotFound)
+	}
+	return nil
+}
+
 func (p *Postgres) DeleteUser(ctx context.Context, userID int64) error {
 	tag, err := p.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	if err != nil {

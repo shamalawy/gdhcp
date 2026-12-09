@@ -63,6 +63,7 @@ func newRootCmd() *cobra.Command {
 	// powershell) since root.CompletionOptions.DisableDefaultCmd is left
 	// at its zero value (false).
 	root.AddCommand(newLoginCmd(flags))
+	root.AddCommand(newPasswordCmd(flags))
 
 	// API-client resource commands (docs/api/endpoints.md).
 	root.AddCommand(newVRFCmd(flags))

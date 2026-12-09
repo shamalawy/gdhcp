@@ -368,6 +368,9 @@ func (m *mockStore) GetUserByUsername(ctx context.Context, username string) (*mo
 }
 func (m *mockStore) CreateUser(ctx context.Context, user *models.User) error { return nil }
 func (m *mockStore) UpdateUser(ctx context.Context, user *models.User) error { return nil }
+func (m *mockStore) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string) error {
+	return nil
+}
 func (m *mockStore) DeleteUser(ctx context.Context, userID int64) error      { return nil }
 func (m *mockStore) ListUsers(ctx context.Context, params store.ListParams) (store.ListResult[*models.User], error) {
 	return store.ListResult[*models.User]{}, nil

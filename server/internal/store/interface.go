@@ -271,6 +271,9 @@ type UserStore interface {
 	// must authorize separately (RBAC, amendment A15).
 	UpdateUser(ctx context.Context, user *models.User) error
 
+	// UpdateUserPassword updates only the user's bcrypt password hash.
+	UpdateUserPassword(ctx context.Context, userID int64, passwordHash string) error
+
 	// DeleteUser removes a user. Not in CONTRACTS.md's UserStore; added for
 	// DELETE /api/v1/users/{user_id}.
 	DeleteUser(ctx context.Context, userID int64) error

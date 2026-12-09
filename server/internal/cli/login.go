@@ -70,6 +70,45 @@ func newLoginCmd(flags *persistentFlags) *cobra.Command {
 	return cmd
 }
 
+func newPasswordCmd(flags *persistentFlags) *cobra.Command {
+	var currentPassword, newPassword string
+	cmd := &cobra.Command{
+		Use:   "password",
+		Short: "Change your own account password",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rc, err := newRunContext(flags)
+			if err != nil {
+				return err
+			}
+			in := cmd.InOrStdin()
+			out := cmd.OutOrStdout()
+			if currentPassword == "" {
+				currentPassword, err = promptPassword(in, out, "Current password: ")
+				if err != nil {
+					return fmt.Errorf("password: read current password: %w", err)
+				}
+			}
+			if newPassword == "" {
+				newPassword, err = promptPassword(in, out, "New password: ")
+				if err != nil {
+					return fmt.Errorf("password: read new password: %w", err)
+				}
+			}
+			if err := rc.client.ChangePassword(rc.ctx, client.ChangePasswordRequest{
+				CurrentPassword: currentPassword,
+				NewPassword:     newPassword,
+			}); err != nil {
+				return err
+			}
+			fmt.Fprintln(out, "password updated")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&currentPassword, "current", "", "Current password (prompted without echo if omitted)")
+	cmd.Flags().StringVar(&newPassword, "new", "", "New password (prompted without echo if omitted)")
+	return cmd
+}
+
 // promptLine writes prompt to out and reads one line from in, trimming
 // surrounding whitespace.
 func promptLine(in interface{ Read([]byte) (int, error) }, out interface{ Write([]byte) (int, error) }, prompt string) (string, error) {

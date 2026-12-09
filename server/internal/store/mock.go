@@ -2345,6 +2345,18 @@ func (m *Mock) UpdateUser(ctx context.Context, user *models.User) error {
 	return nil
 }
 
+func (m *Mock) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.users[userID]
+	if !ok {
+		return fmt.Errorf("mock: update user password %d: %w", userID, models.ErrNotFound)
+	}
+	existing.PasswordHash = passwordHash
+	existing.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
 func (m *Mock) DeleteUser(ctx context.Context, userID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

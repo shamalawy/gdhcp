@@ -115,6 +115,7 @@ func securityHeaders(h http.Handler, hsts bool) http.Handler {
 		hdr.Set("X-Content-Type-Options", "nosniff")
 		hdr.Set("X-Frame-Options", "DENY")
 		hdr.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		hdr.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		hdr.Set("Content-Security-Policy", csp)
 		if hsts {
 			hdr.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")

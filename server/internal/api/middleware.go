@@ -188,10 +188,10 @@ func (a *authenticator) resolve(ctx context.Context, raw string) (*authctx.Princ
 	if strings.HasPrefix(raw, apiTokenPrefix) {
 		return a.resolveAPIToken(ctx, raw)
 	}
-	return a.resolveJWT(raw)
+	return a.resolveJWT(ctx, raw)
 }
 
-func (a *authenticator) resolveJWT(raw string) (*authctx.Principal, error) {
+func (a *authenticator) resolveJWT(ctx context.Context, raw string) (*authctx.Principal, error) {
 	claims, err := a.jwt.parse(raw, tokenTypeAccess)
 	if err != nil {
 		return nil, err
@@ -200,7 +200,14 @@ func (a *authenticator) resolveJWT(raw string) (*authctx.Principal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &authctx.Principal{UserID: userID, Username: claims.Username, Role: claims.Role}, nil
+	user, err := a.users.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !user.IsActive {
+		return nil, errUserInactive
+	}
+	return &authctx.Principal{UserID: user.ID, Username: user.Username, Role: user.Role}, nil
 }
 
 func (a *authenticator) resolveAPIToken(ctx context.Context, raw string) (*authctx.Principal, error) {
@@ -283,7 +290,15 @@ func (r *bodyCaptureRecorder) Unwrap() http.ResponseWriter { return r.ResponseWr
 // audit log's change summary in the clear (a login password, a raw
 // pre-hashed secret).
 var sensitiveField = map[string]bool{
-	"password": true,
+	"password":         true,
+	"current_password": true,
+	"new_password":     true,
+	"confirm_password": true,
+	"token":            true,
+	"refresh_token":    true,
+	"secret":           true,
+	"jwt_secret":       true,
+	"dsn":              true,
 }
 
 func auditWrap(audit store.AuditStore, log *slog.Logger, entityType string, action models.AuditAction, idVar string, h http.HandlerFunc) http.HandlerFunc {

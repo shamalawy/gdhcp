@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/shamalawy/gdhcp/server/internal/api/authctx"
 	"github.com/shamalawy/gdhcp/server/internal/api/httpx"
 	"github.com/shamalawy/gdhcp/server/internal/models"
 	"github.com/shamalawy/gdhcp/server/internal/store"
@@ -25,9 +26,10 @@ type loginRequest struct {
 var dummyBcryptHash = []byte("$2a$10$ut/XkOtkmQVXCEpDr8uiRek2ma9bEBjNN0OYcPjIVOTjKYgy.E09a")
 
 type tokenResponse struct {
-	Token        string `json:"token"`
-	ExpiresAt    string `json:"expires_at"`
-	RefreshToken string `json:"refresh_token,omitempty"`
+	Token             string `json:"token"`
+	ExpiresAt         string `json:"expires_at"`
+	RefreshToken      string `json:"refresh_token,omitempty"`
+	IsDefaultPassword bool   `json:"is_default_password,omitempty"`
 }
 
 // handleLogin handles POST /api/v1/auth/login. On success it issues a
@@ -89,9 +91,10 @@ func handleLogin(users store.UserStore, audit store.AuditStore, jwt *jwtIssuer, 
 		})
 
 		httpx.RespondOK(w, tokenResponse{
-			Token:        access,
-			ExpiresAt:    expiresAt.Format(rfc3339),
-			RefreshToken: refresh,
+			Token:             access,
+			ExpiresAt:         expiresAt.Format(rfc3339),
+			RefreshToken:      refresh,
+			IsDefaultPassword: user.Username == "admin" && req.Password == "admin",
 		})
 	}
 }
@@ -197,6 +200,97 @@ func handleRefresh(users store.UserStore, jwt *jwtIssuer, log *slog.Logger) http
 			ExpiresAt:    expiresAt.Format(rfc3339),
 			RefreshToken: newRefresh,
 		})
+	}
+}
+
+type currentUserResponse struct {
+	ID                int64       `json:"id"`
+	Username          string      `json:"username"`
+	Email             string      `json:"email"`
+	Role              models.Role `json:"role"`
+	Description       *string     `json:"description"`
+	IsActive          bool        `json:"is_active"`
+	IsDefaultPassword bool        `json:"is_default_password"`
+}
+
+// handleMe handles GET /api/v1/auth/me for any authenticated user.
+func handleMe(users store.UserStore, log *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := authctx.FromContext(r.Context())
+		if p == nil {
+			httpx.RespondError(w, r, log, httpx.Unauthorized("authentication required"))
+			return
+		}
+		user, err := users.GetUserByID(r.Context(), p.UserID)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		isDefault := user.Username == "admin" && bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte("admin")) == nil
+		httpx.RespondOK(w, currentUserResponse{
+			ID:                user.ID,
+			Username:          user.Username,
+			Email:             user.Email,
+			Role:              user.Role,
+			Description:       user.Description,
+			IsActive:          user.IsActive,
+			IsDefaultPassword: isDefault,
+		})
+	}
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// handleChangePassword handles POST /api/v1/auth/change-password so any
+// authenticated user can rotate their own password in-product.
+func handleChangePassword(users store.UserStore, log *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := authctx.FromContext(r.Context())
+		if p == nil {
+			httpx.RespondError(w, r, log, httpx.Unauthorized("authentication required"))
+			return
+		}
+		var req changePasswordRequest
+		if err := httpx.DecodeJSON(r, &req); err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		if req.CurrentPassword == "" {
+			httpx.RespondError(w, r, log, httpx.Invalid("current_password is required", "field", "current_password"))
+			return
+		}
+		if len(req.NewPassword) < 8 {
+			httpx.RespondError(w, r, log, httpx.Invalid("new_password must be at least 8 characters", "field", "new_password"))
+			return
+		}
+		if req.NewPassword == req.CurrentPassword {
+			httpx.RespondError(w, r, log, httpx.Invalid("new_password must differ from current_password", "field", "new_password"))
+			return
+		}
+
+		user, err := users.GetUserByID(r.Context(), p.UserID)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)); err != nil {
+			httpx.RespondError(w, r, log, httpx.Invalid("current password is incorrect", "field", "current_password"))
+			return
+		}
+
+		hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+		if err != nil {
+			httpx.RespondError(w, r, log, httpx.Internal("failed to hash password"))
+			return
+		}
+		if err := users.UpdateUserPassword(r.Context(), user.ID, string(hash)); err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		httpx.RespondMessage(w, http.StatusOK, "password updated")
 	}
 }
 

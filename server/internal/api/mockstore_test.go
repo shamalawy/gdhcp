@@ -116,6 +116,18 @@ func (m *mockStore) UpdateUser(ctx context.Context, user *models.User) error {
 	return nil
 }
 
+func (m *mockStore) UpdateUserPassword(ctx context.Context, userID int64, passwordHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok {
+		return models.ErrNotFound
+	}
+	u.PasswordHash = passwordHash
+	u.UpdatedAt = time.Now()
+	return nil
+}
+
 func (m *mockStore) DeleteUser(ctx context.Context, userID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

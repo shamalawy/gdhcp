@@ -4,12 +4,15 @@
 package users
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/shamalawy/gdhcp/server/internal/api/authctx"
 	"github.com/shamalawy/gdhcp/server/internal/api/httpx"
 	"github.com/shamalawy/gdhcp/server/internal/models"
 	"github.com/shamalawy/gdhcp/server/internal/store"
@@ -111,11 +114,27 @@ func Create(st store.Store, log *slog.Logger) http.HandlerFunc {
 }
 
 type updateBody struct {
-	Username    string  `json:"username"`
-	Email       string  `json:"email"`
+	Username    *string `json:"username"`
+	Email       *string `json:"email"`
 	Description *string `json:"description"`
 	IsActive    *bool   `json:"is_active"`
 	Role        string  `json:"role"`
+}
+
+func otherActiveAdminExists(ctx context.Context, st store.Store, excludeUserID int64) (bool, error) {
+	res, err := st.ListUsers(ctx, store.ListParams{
+		Limit:   200,
+		Filters: map[string]string{"role": string(models.RoleAdmin)},
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, u := range res.Items {
+		if u.ID != excludeUserID && u.IsActive && u.Role == models.RoleAdmin {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Update handles PUT /api/v1/users/{user_id}.
@@ -137,16 +156,27 @@ func Update(st store.Store, log *slog.Logger) http.HandlerFunc {
 			httpx.RespondError(w, r, log, err)
 			return
 		}
-		for field, v := range map[string]string{"username": body.Username, "email": body.Email} {
-			if err := httpx.RequireString(field, v); err != nil {
-				httpx.RespondError(w, r, log, err)
+		if body.Username != nil {
+			trimmed := strings.TrimSpace(*body.Username)
+			if trimmed == "" {
+				httpx.RespondError(w, r, log, httpx.Invalid("username must not be empty", "field", "username"))
 				return
 			}
+			existing.Username = trimmed
+		}
+		if body.Email != nil {
+			trimmed := strings.TrimSpace(*body.Email)
+			if trimmed == "" {
+				httpx.RespondError(w, r, log, httpx.Invalid("email must not be empty", "field", "email"))
+				return
+			}
+			existing.Email = trimmed
+		}
+		if body.Description != nil {
+			existing.Description = body.Description
 		}
 
-		existing.Username = body.Username
-		existing.Email = body.Email
-		existing.Description = body.Description
+		wasActiveAdmin := existing.IsActive && existing.Role == models.RoleAdmin
 		if body.IsActive != nil {
 			existing.IsActive = *body.IsActive
 		}
@@ -157,6 +187,29 @@ func Update(st store.Store, log *slog.Logger) http.HandlerFunc {
 				return
 			}
 			existing.Role = role
+		}
+
+		if p := authctx.FromContext(r.Context()); p != nil && p.UserID == id {
+			if body.IsActive != nil && !*body.IsActive {
+				httpx.RespondError(w, r, log, httpx.Invalid("cannot deactivate your own account", "field", "is_active"))
+				return
+			}
+			if body.Role != "" && existing.Role != models.RoleAdmin {
+				httpx.RespondError(w, r, log, httpx.Invalid("cannot demote your own admin role", "field", "role"))
+				return
+			}
+		}
+
+		if wasActiveAdmin && (!existing.IsActive || existing.Role != models.RoleAdmin) {
+			ok, err := otherActiveAdminExists(r.Context(), st, id)
+			if err != nil {
+				httpx.RespondError(w, r, log, err)
+				return
+			}
+			if !ok {
+				httpx.RespondError(w, r, log, httpx.Invalid("cannot remove or deactivate the last active admin"))
+				return
+			}
 		}
 
 		if err := st.UpdateUser(r.Context(), existing); err != nil {
@@ -175,11 +228,69 @@ func Delete(st store.Store, log *slog.Logger) http.HandlerFunc {
 			httpx.RespondError(w, r, log, err)
 			return
 		}
+		if p := authctx.FromContext(r.Context()); p != nil && p.UserID == id {
+			httpx.RespondError(w, r, log, httpx.Invalid("cannot delete your own account"))
+			return
+		}
+		existing, err := st.GetUserByID(r.Context(), id)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		if existing.IsActive && existing.Role == models.RoleAdmin {
+			ok, err := otherActiveAdminExists(r.Context(), st, id)
+			if err != nil {
+				httpx.RespondError(w, r, log, err)
+				return
+			}
+			if !ok {
+				httpx.RespondError(w, r, log, httpx.Invalid("cannot remove or deactivate the last active admin"))
+				return
+			}
+		}
 		if err := st.DeleteUser(r.Context(), id); err != nil {
 			httpx.RespondError(w, r, log, err)
 			return
 		}
 		httpx.RespondMessage(w, http.StatusOK, "user deleted")
+	}
+}
+
+type resetPasswordBody struct {
+	NewPassword string `json:"new_password"`
+}
+
+// ResetPassword handles POST /api/v1/users/{user_id}/password (admin only).
+func ResetPassword(st store.Store, log *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := parseUserID(r)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		var body resetPasswordBody
+		if err := httpx.DecodeJSON(r, &body); err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		if len(body.NewPassword) < 8 {
+			httpx.RespondError(w, r, log, httpx.Invalid("new_password must be at least 8 characters", "field", "new_password"))
+			return
+		}
+		if _, err := st.GetUserByID(r.Context(), id); err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), bcrypt.DefaultCost)
+		if err != nil {
+			httpx.RespondError(w, r, log, httpx.Internal("failed to hash password"))
+			return
+		}
+		if err := st.UpdateUserPassword(r.Context(), id, string(hash)); err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		httpx.RespondMessage(w, http.StatusOK, "password updated")
 	}
 }
 
@@ -195,6 +306,9 @@ func ListTokens(st store.Store, log *slog.Logger) http.HandlerFunc {
 		if err != nil {
 			httpx.RespondError(w, r, log, err)
 			return
+		}
+		if toks == nil {
+			toks = []*models.APIToken{}
 		}
 		httpx.RespondOK(w, toks)
 	}
@@ -253,9 +367,30 @@ func CreateToken(st store.Store, log *slog.Logger) http.HandlerFunc {
 // RevokeToken handles DELETE /api/v1/users/{user_id}/tokens/{token_id}.
 func RevokeToken(st store.Store, log *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		userID, err := parseUserID(r)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
 		tokenID, err := strconv.ParseInt(mux.Vars(r)["token_id"], 10, 64)
 		if err != nil {
 			httpx.RespondError(w, r, log, httpx.Invalid("token_id must be numeric", "field", "token_id"))
+			return
+		}
+		toks, err := st.ListAPITokens(r.Context(), userID)
+		if err != nil {
+			httpx.RespondError(w, r, log, err)
+			return
+		}
+		owned := false
+		for _, t := range toks {
+			if t.ID == tokenID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			httpx.RespondError(w, r, log, httpx.NotFound("token not found for user"))
 			return
 		}
 		if err := st.RevokeAPIToken(r.Context(), tokenID); err != nil {

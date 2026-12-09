@@ -85,6 +85,8 @@ func New(cfg *config.Config, st store.Store, ha HAStatus, engine EngineInfo, log
 	api.HandleFunc("/auth/login", rateLimit(newLoginLimiter(), log, handleLogin(st, st, jwt, log))).Methods(http.MethodPost)
 	api.HandleFunc("/auth/logout", handleLogout(log)).Methods(http.MethodPost)
 	api.HandleFunc("/auth/refresh", handleRefresh(st, jwt, log)).Methods(http.MethodPost)
+	api.HandleFunc("/auth/me", handleMe(st, log)).Methods(http.MethodGet)
+	api.HandleFunc("/auth/change-password", auditWrap(st, log, "user", models.AuditActionUpdate, "", handleChangePassword(st, log))).Methods(http.MethodPost)
 	api.HandleFunc("/health", handleHealth(st, ha, engine, log)).Methods(http.MethodGet)
 
 	// -- Users & API tokens (admin only, per endpoints.md's explicit notes
@@ -93,6 +95,7 @@ func New(cfg *config.Config, st store.Store, ha HAStatus, engine EngineInfo, log
 	reg.r.HandleFunc("/users/{user_id}", requireRole(models.RoleAdmin, log, users.Get(st, log))).Methods(http.MethodGet)
 	reg.mutate(http.MethodPost, "/users", models.RoleAdmin, "user", models.AuditActionCreate, "", users.Create(st, log))
 	reg.mutate(http.MethodPut, "/users/{user_id}", models.RoleAdmin, "user", models.AuditActionUpdate, "user_id", users.Update(st, log))
+	reg.mutate(http.MethodPost, "/users/{user_id}/password", models.RoleAdmin, "user", models.AuditActionUpdate, "user_id", users.ResetPassword(st, log))
 	reg.mutate(http.MethodDelete, "/users/{user_id}", models.RoleAdmin, "user", models.AuditActionDelete, "user_id", users.Delete(st, log))
 	reg.r.HandleFunc("/users/{user_id}/tokens", requireRole(models.RoleAdmin, log, users.ListTokens(st, log))).Methods(http.MethodGet)
 	reg.mutate(http.MethodPost, "/users/{user_id}/tokens", models.RoleAdmin, "api_token", models.AuditActionCreate, "user_id", users.CreateToken(st, log))
@@ -227,8 +230,8 @@ func New(cfg *config.Config, st store.Store, ha HAStatus, engine EngineInfo, log
 	reg.get("/dashboard/dhcp-stats", dashboard.DHCPStats(st, log))
 	reg.get("/events", dashboard.Events(st, ha, log))
 
-	// -- Audit & config -----------------------------------------------------
-	reg.get("/audit/log", handleAuditLog(st, log))
+	// -- Audit & config (admin only) ----------------------------------------
+	reg.r.HandleFunc("/audit/log", requireRole(models.RoleAdmin, log, handleAuditLog(st, log))).Methods(http.MethodGet)
 	reg.r.HandleFunc("/config", requireRole(models.RoleAdmin, log, handleGetConfig(cfg, log))).Methods(http.MethodGet)
 	reg.r.HandleFunc("/config/reload", requireRole(models.RoleAdmin, log, handleConfigReload(log))).Methods(http.MethodPost)
 
