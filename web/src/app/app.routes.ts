@@ -42,6 +42,10 @@ export const routes: Routes = [
         path: 'admin',
         loadChildren: () => import('./admin/admin.routes').then((m) => m.ADMIN_ROUTES),
       },
+      {
+        path: 'docs',
+        loadChildren: () => import('./docs/docs.routes').then((m) => m.DOCS_ROUTES),
+      },
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
     ],
   },
