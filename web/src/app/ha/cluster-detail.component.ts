@@ -201,19 +201,23 @@ function formatAge(ms: number): string {
 
         <p class="help-note">
           <mat-icon>info</mat-icon>
-          Servers self-register with this endpoint the first time they boot with <code class="gdhcp-mono">ha.enabled: true</code> and
-          this cluster's ID in their config — no manual step is normally required. Use "Register server" only to
-          pre-provision a node or recover a lost registration.
+          <span>
+            Servers self-register with this endpoint the first time they boot with <code class="gdhcp-mono">ha.enabled: true</code> and
+            this cluster's ID in their config — no manual step is normally required. Use "Register server" only to
+            pre-provision a node or recover a lost registration.
+          </span>
         </p>
       </section>
 
       <section class="gdhcp-card">
         <h2>Heartbeat timeline</h2>
         <p class="help-note plain">
-          Each server keeps only its most recent heartbeat (no historical log is stored) — the primary writes a new
-          one every <strong>{{ cluster.heartbeat_interval_ms }}ms</strong>; a heartbeat older than
-          <strong>{{ cluster.heartbeat_ttl_ms }}ms</strong> is treated as dead and the next election
-          (every <strong>{{ cluster.election_interval_ms }}ms</strong>) hands PRIMARY to another node.
+          <span>
+            Each server keeps only its most recent heartbeat (no historical log is stored) — the primary writes a new
+            one every <strong>{{ cluster.heartbeat_interval_ms }}ms</strong>; a heartbeat older than
+            <strong>{{ cluster.heartbeat_ttl_ms }}ms</strong> is treated as dead and the next election
+            (every <strong>{{ cluster.election_interval_ms }}ms</strong>) hands PRIMARY to another node.
+          </span>
         </p>
         @if (heartbeats().length > 0) {
           <ul class="heartbeat-list">

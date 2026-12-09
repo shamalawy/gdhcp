@@ -315,7 +315,7 @@ function chartDays(range: ChartRange): number {
       }
 
       .scope-focus-select {
-        min-width: 260px;
+        min-width: 320px;
       }
     `,
   ],

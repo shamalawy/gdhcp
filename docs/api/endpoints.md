@@ -10,9 +10,11 @@
 
 | Method | Path | Params | Request | Response | Status | Notes |
 |--------|------|--------|---------|----------|--------|-------|
-| POST | `/auth/login` | - | `{username, password}` | `{token, expires_at}` | 200/401 | Session JWT (24h TTL) |
-| POST | `/auth/logout` | - | - | `{message}` | 200 | Revoke current session |
-| POST | `/auth/refresh` | - | `{refresh_token}` | `{token, expires_at}` | 200/401 | New JWT from refresh token |
+| POST | `/auth/login` | - | `{username, password}` | `{token, expires_at, refresh_token?, is_default_password?}` | 200/401/429 | Session JWT (24h TTL) + refresh token; rate-limited |
+| POST | `/auth/logout` | - | - | `{message}` | 200 | Logout acknowledgement |
+| POST | `/auth/refresh` | - | `{refresh_token}` | `{token, expires_at, refresh_token?}` | 200/401 | New JWT from refresh token |
+| GET | `/auth/me` | - | - | `{id, username, email, role, description, is_active, is_default_password}` | 200/401 | Current authenticated user profile |
+| POST | `/auth/change-password` | - | `{current_password, new_password}` | `{message}` | 200/400/401 | Rotate own password (min 8 chars, audited) |
 
 ---
 
@@ -21,13 +23,14 @@
 | Method | Path | Query | Request | Response | Status | Notes |
 |--------|------|-------|---------|----------|--------|-------|
 | GET | `/users` | `limit, offset, sort, search` | - | `[User]` + pagination | 200 | List users (admin only) |
-| GET | `/users/{user_id}` | - | - | `User` | 200/404 | Get single user |
-| POST | `/users` | - | `{username, email, password, description}` | `User` | 201/400 | Create user (admin only) |
-| PUT | `/users/{user_id}` | - | `{username, email, description, is_active}` | `User` | 200/400/404 | Update user (admin only) |
-| DELETE | `/users/{user_id}` | - | - | `{message}` | 204/404 | Delete user (admin only) |
-| GET | `/users/{user_id}/tokens` | `limit, offset` | - | `[APIToken]` | 200 | List tokens for user |
-| POST | `/users/{user_id}/tokens` | - | `{description, expires_at}` | `{token, id, ...}` | 201 | Create API token (raw token shown once) |
-| DELETE | `/users/{user_id}/tokens/{token_id}` | - | - | `{message}` | 204 | Revoke API token |
+| GET | `/users/{user_id}` | - | - | `User` | 200/404 | Get single user (admin only) |
+| POST | `/users` | - | `{username, email, password, role?, description?}` | `User` | 201/400 | Create user (admin only) |
+| PUT | `/users/{user_id}` | - | `{username?, email?, description?, role?, is_active?}` | `User` | 200/400/404 | Partial/full update with self-lockout & last-admin guards (admin only) |
+| POST | `/users/{user_id}/password` | - | `{new_password}` | `{message}` | 200/400/404 | Admin password reset (min 8 chars, admin only) |
+| DELETE | `/users/{user_id}` | - | - | `{message}` | 200/400/404 | Delete user with self/last-admin guard (admin only) |
+| GET | `/users/{user_id}/tokens` | - | - | `[APIToken]` | 200 | List tokens for user (admin only) |
+| POST | `/users/{user_id}/tokens` | - | `{description, expires_at?}` | `{token, id, ...}` | 201 | Create API token (raw token shown once, admin only) |
+| DELETE | `/users/{user_id}/tokens/{token_id}` | - | - | `{message}` | 200/404 | Revoke API token owned by user (admin only) |
 
 ---
 
@@ -268,9 +271,9 @@ assigns one to a prefix.
 
 | Method | Path | Query | Request | Response | Status | Notes |
 |--------|------|-------|---------|----------|--------|-------|
-| GET | `/audit/log` | `limit, offset, sort, filter, entity_type, entity_id` | - | `[AuditLog]` | 200 | Audit log (read-only) |
-| GET | `/config` | - | - | `{api_addr, ha_enabled, ...}` | 200 | Running config (read-only) |
-| POST | `/config/reload` | - | `{source}` | `{message}` | 200 | Reload config from DB |
+| GET | `/audit/log` | `limit, offset, sort, action, filter, entity_type, entity_id` | - | `[AuditLog]` | 200 | Audit log (admin only, read-only) |
+| GET | `/config` | - | - | `{api_addr, ha_enabled, ...}` | 200 | Running config (admin only, read-only) |
+| POST | `/config/reload` | - | `{source}` | `{message}` | 200 | Reload config notification (admin only) |
 
 ---
 

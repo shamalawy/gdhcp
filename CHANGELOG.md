@@ -5,10 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-09
+
+### Security
+
+- Added in-product password rotation (`POST /api/v1/auth/change-password`, `gdhcp password`, and the UI user menu / security banner dialog) plus admin password reset (`POST /api/v1/users/{user_id}/password`, `gdhcp user set-password`, and the Admin → Users table)
+- Added `GET /api/v1/auth/me` and `is_default_password` detection on login so the Web UI displays an immediate warning banner whenever the seeded `admin`/`admin` credential is still active
+- Hardened JWT authentication (`resolveJWT`) to verify live account active status and role from the user store on every request, making account deactivation and role changes take effect immediately
+- Restricted `GET /api/v1/audit/log` to `admin` role only, expanded audit-log secret redaction (`password`, `current_password`, `new_password`, `confirm_password`, `token`, `refresh_token`, `secret`, `jwt_secret`, `dsn`), and added `Permissions-Policy` header
+- Added self-lockout and last-admin guards preventing admins from deleting, deactivating, or demoting themselves or the last remaining active admin account
+- Disabled Angular critical-CSS inlining (`inlineCritical: false`) to eliminate the `onload="this.media='all'"` inline event handler that conflicted with `script-src 'self'` CSP and prevented dark-mode stylesheets from activating in production builds
 
 ### Fixed
 
+- Partial `PUT /api/v1/users/{user_id}` updates (such as toggling `is_active`) now preserve omitted `username` and `email` fields instead of failing validation
+- Fixed `GET /api/v1/users/{user_id}/tokens` returning `null` when empty and fixed the Web UI API tokens page (`listUserTokens`) to decode the bare array response instead of a paginated envelope; `DELETE /api/v1/users/{user_id}/tokens/{token_id}` now verifies token ownership
+- Fixed the Admin Audit Log `action` filter (`?action=` query param, plus backwards-compatible `?filter=`), added `login_failed` styling and entity links, and ensured empty audit lists return `[]`
+- Fixed HA Cluster Detail help-note text wrapping (`<span>` inside flex row) so inline code/bold tags flow cleanly instead of splitting into columns
 - Clients that leave the BOOTP broadcast flag clear — ISC dhclient, busybox udhcpc, Windows and macOS, i.e. most of them — never received an OFFER. The reply was addressed to `yiaddr` and written to the UDP socket, so the kernel ARPed for an address the client cannot yet answer for and dropped the datagram. Replies to a client in INIT are now delivered to its hardware address over `AF_PACKET` (amendment A22)
 - The lease length written to the database was hardcoded to 24 hours, ignoring both Option 51 and `dhcp.default_lease_time`. The OFFER, the ACK and the stored row could all disagree; leases outlived what the client was told by up to a day. `AllocateLease` now takes the resolved duration (amendment A22)
 - Template-level DHCP options never resolved. `orderedTemplateIDs`' `AND $1 <> ''` guard made Postgres cast `''` to `uuid`, so the query failed on every call regardless of its arguments, logging `resolve option failed, skipping` dozens of times per exchange. An absent scope/pool is now passed as NULL (amendment A22)
@@ -16,12 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Built-in **Operator Guide & Architecture** page (`/docs`) in the Web UI with searchable topics, copyable HA/CLI snippets, troubleshooting reference, and five theme-aware inline SVG diagrams (Architecture, IPAM Hierarchy, DORA & Option Inheritance, HA Failover, Security & RBAC)
+- Admin navigation tabs (`Users`, `Audit log`, `Server settings`) unlocking direct access to audit logs and running server configuration
+- Responsive mobile navigation drawer (`< 960px`), toolbar Help (`?`) shortcut, password visibility toggle on login, role chip in the user menu, and role-aware navigation & viewer RBAC guards across IPAM, DHCP, and Leases
+- Dashboard clickable stat cards, live SSE/polling status indicator pill, onboarding Quick Start card for empty installs, and a scope selector for utilization & DORA telemetry
+- Real scope tags, search input, and viewer RBAC guards on the DHCP Scopes list; quick category filter chips (`Common`, `Routing & DNS`, `Lease & Timing`, `PXE / Boot`, `In use`) and expanded search in the Option Catalog
+- Delete cluster button, copyable Cluster ID, and live 5s heartbeat refresh on HA Cluster Detail
+- CLI `--role` flags on `gdhcp user create`/`update`, `gdhcp user set-password`, and `gdhcp password`
+- README screenshots (`docs/images/`) and Mermaid architecture/IPAM/DORA diagrams
 - VLANs are now taggable in the UI: editable tag chips and an inline-editable description on the VLAN detail page, and a Tags column on the VLAN list. The server already accepted `entity_type=vlan`; nothing had ever used it (amendment A21)
 - The VLAN detail page shows a roll-up of the prefixes on the segment — prefix and subnet counts, total address space, the VRFs involved, and mean DHCP utilization — above the prefix table, which now carries each prefix's tags (amendment A21)
 - The shared prefix table gained an opt-in VRF column, used by the VLAN page because one layer-2 segment can be numbered in more than one VRF (amendment A21)
 
 ### Changed
 
+- Removed internal implementation jargon from user-facing UI tooltips and strings
 - VLANs moved from a button in the IPAM overview's page header to a sub-entry under IPAM in the left sidenav. The prefix tree cannot represent a VLAN, so the section's own navigation had nowhere to put it (amendment A21)
 - The VLAN list paginates (25/50/100) instead of loading 200 rows at once; its new Tags column costs one request per row and there is no bulk tag endpoint (amendment A21)
 

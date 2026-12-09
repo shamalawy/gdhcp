@@ -4,7 +4,7 @@ High-availability DHCP server with integrated IPAM, single binary, Postgres-back
 
 gdhcp is a DHCPv4 server and IP address management platform for infrastructure that needs more than one DHCP node. It combines a full DHCPv4 engine, a REST API, an embedded web UI, and a CLI client in one static binary. Built on PostgreSQL as the single source of truth, gdhcp eliminates the operational complexity of distributed DHCP cluster state: no local lease files, no keepalived or VRRP daemons, no eventual consistency between nodes.
 
-This is pre-1.0 software (v0.1.0). It is feature-complete and covered by tests, but it has no production mileage yet, and the REST API and database schema may change before 1.0.
+This is pre-1.0 software (v0.3.0). It is feature-complete, verified end-to-end against PostgreSQL, and covered by unit tests, though the REST API and database schema may still evolve before 1.0.
 
 ## Status
 
@@ -21,9 +21,9 @@ This is pre-1.0 software (v0.1.0). It is feature-complete and covered by tests, 
 | **IPAM** | Hierarchical prefix tree (aggregate → container → subnet), utilization tracking, tags and labels, global search, DHCP client rollup showing leases and reservations |
 | **Option system** | Full IANA DHCPv4 option catalog (codes 1–254) with inheritance: global → template → scope → pool → reservation |
 | **HA clustering** | Multi-node clusters with Postgres-backed heartbeat and leader election, VIP failover via netlink and gratuitous ARP, manual failover over CLI/API |
-| **REST API** | JWT session auth, long-lived API tokens, RBAC (admin/operator/viewer), snake_case JSON, live updates via SSE |
-| **Web UI** | Angular 18 standalone components, dashboard with utilization and lease stats, IPAM tree, DHCP scopes/pools/leases/reservations, HA status, user and token management. Bulk lease actions: pin (reserve), force renew, release, abandon, delete. Global search across all objects. |
-| **CLI** | Full-featured client over HTTP; same binary as the server. Subcommands: `vrf`, `prefix`, `scope`, `pool`, `lease`, `cluster`, `ha`, `user`, `search`, and more. |
+| **REST API** | JWT session auth + rotating refresh tokens, SHA-256 hashed API tokens, RBAC (`admin` / `operator` / `viewer`) with live user status enforcement, in-product password change & admin reset, snake_case JSON, live updates via SSE |
+| **Web UI** | Angular 18 standalone components, light & dark themes, responsive mobile navigation, live dashboard with scope telemetry selector and DORA funnel, IPAM prefix tree & VLANs, DHCP scopes/pools/leases/reservations/templates/option catalog, HA status & manual failover, Admin tabs (Users, Tokens, Audit Log, Server Settings), default-password security banner, and built-in **Guide & Diagrams** (`/docs`) |
+| **CLI** | Full-featured client over HTTP; same binary as the server. Subcommands: `vrf`, `prefix`, `vlan`, `scope`, `pool`, `lease`, `cluster`, `ha`, `user`, `password`, `search`, and more. |
 | **Metrics** | Prometheus endpoint on a separate port; DHCP transaction counters, lease allocation contention, HA heartbeat/election latency, VIP failures, and Go/process/DB pool metrics. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design. The file [docs/AMENDMENTS.md](docs/AMENDMENTS.md) contains binding corrections to all documentation — where it conflicts with any other doc, it wins.
@@ -64,19 +64,80 @@ Beyond Docker Compose, gdhcp is available via:
 | **Kubernetes** | Kustomize | Overlays for development and production at `deploy/kubernetes/{base,overlays}`. See [docs/deploy/kubernetes.md](docs/deploy/kubernetes.md) for setup. |
 | **Any** | Build from source | Requires Go 1.26 and Node 20. Run `make build` to produce `dist/gdhcp`. See [docs/deploy/bare-metal.md](docs/deploy/bare-metal.md) for systemd integration. |
 
+## Architecture & Data Flow
+
+### High-Availability Single-Binary Architecture
+
+```mermaid
+flowchart LR
+    Clients["DHCP Clients & Relay Agents<br/>(UDP 67/68 + Option 82)"] -->|Broadcast / Unicast| VIP["Cluster VIP<br/>(Netlink + Gratuitous ARP)"]
+    VIP --> Primary["gdhcp Node 1 (PRIMARY)<br/>DHCP Engine · REST API · Web UI · SSE"]
+    Primary <-->|Atomic Leases, Heartbeats & LISTEN/NOTIFY| PG[("PostgreSQL<br/>Single Source of Truth")]
+    Standby["gdhcp Node 2 (STANDBY)<br/>REST API · Web UI · Election Watchdog"] <-->|Heartbeat & Failover| PG
+    Ops["Operators & Monitoring<br/>Browser · gdhcp CLI · Prometheus"] --> Primary
+    Ops --> Standby
+```
+
+### IPAM-to-DHCP Hierarchy & Option Inheritance
+
+```mermaid
+flowchart TB
+    subgraph L3["Layer-3 IPAM Spine"]
+        VRF["VRF (Isolated Address Space)"] --> Agg["Aggregate (e.g. 10.0.0.0/8)"]
+        Agg --> Cont["Container (e.g. 10.10.0.0/16)"]
+        Cont --> Sub["Subnet (e.g. 10.10.20.0/24)"]
+    end
+    Sub <-->|802.1Q Mapping| VLAN["VLAN (L2 Broadcast Domain)"]
+    Sub --> Scope["DHCP Scope"]
+    Scope --> Pool["DHCP Pool(s) + Reservations"]
+    Pool --> Lease["Active / Reserved / Abandoned Leases"]
+
+    subgraph Opts["5-Tier Option Inheritance (Right Wins)"]
+        direction LR
+        G["1. Global"] --> T["2. Templates"] --> S["3. Scope"] --> P["4. Pool"] --> R["5. Reservation"]
+    end
+```
+
+### DHCPv4 DORA Exchange
+
+```mermaid
+sequenceDiagram
+    participant C as DHCP Client / Relay
+    participant S as gdhcp Primary
+    participant DB as PostgreSQL
+
+    C->>S: DISCOVER (MAC / Client-ID / Opt 82)
+    S->>DB: Match 7-key Reservation or Claim Free IP (ON CONFLICT DO NOTHING)
+    DB-->>S: Candidate IP + Inherited Options
+    S-->>C: OFFER (raw AF_PACKET L2 in INIT, or Relay Unicast)
+    C->>S: REQUEST (Selected IP + Option 51)
+    S->>DB: Persist Lease + Update Utilization Stats
+    S-->>C: ACK (Confirmed Lease & Options)
+```
+
 ## Screenshots
 
-<!-- Capture the following screens and save to docs/images/:
-- dashboard.png: web UI dashboard tab, showing cluster status, lease utilization, transaction rates
-- ipam-tree.png: IPAM tab with VRF/prefix/subnet tree and utilization bars
-- dhcp-leases.png: DHCP Leases tab with search, bulk actions, and reservation pins
--->
+### Dashboard (Light & Dark Themes)
 
-Not captured yet. The screens worth showing:
+![gdhcp Dashboard](docs/images/dashboard.png)
 
-- **Dashboard**: cluster status, lease utilization, transaction rates
-- **IPAM**: hierarchical prefix tree with utilization per prefix
-- **DHCP Leases**: search, filtering, bulk actions (pin/renew/release)
+![gdhcp Dashboard (Dark Theme)](docs/images/dashboard-dark.png)
+
+### IPAM Prefix Tree & Subnet Utilization
+
+![IPAM Prefix Tree and Subnet Accounting](docs/images/ipam-tree.png)
+
+### DHCP Leases, Pinning & Bulk Actions
+
+![DHCP Leases Table](docs/images/dhcp-leases.png)
+
+### HA Cluster Health & Live Heartbeats
+
+![HA Cluster Detail](docs/images/ha-cluster.png)
+
+### Built-in Operator Guide & Diagrams (`/docs`)
+
+![In-App Operator Guide and Diagrams](docs/images/in-app-docs.png)
 
 ## Documentation
 
@@ -98,23 +159,19 @@ Migration `0003_seed_admin.sql` seeds a default account on fresh databases:
 - **Username**: `admin`
 - **Password**: `admin`
 
-This credential is well known, and it is live the moment `server.api_addr` is reachable.
+This credential is well known, and it is live the moment `server.api_addr` is reachable. When signed in as `admin` with the default password, the Web UI displays a security warning banner with a one-click **Change password now** dialog.
 
-There is no password-change endpoint yet — `PUT /api/v1/users/{id}` deliberately does not
-accept a password field. Until one exists, replace the seeded account instead of trying to
-edit it:
+Rotate the password immediately via the UI, CLI, or API:
 
 ```bash
-# 1. log in as admin/admin and create a real admin account (password >= 8 chars)
-curl -sX POST http://localhost:8080/api/v1/users \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"username":"you","email":"you@example.com","password":"<strong-password>","role":"admin","is_active":true}'
+# Option 1: Interactive CLI password rotation (prompts without echo)
+gdhcp login --server http://localhost:8080 --username admin
+gdhcp password
 
-# 2. log in as the new account, then disable the seeded one
-#    (username and email are required by the update handler even when unchanged)
-curl -sX PUT http://localhost:8080/api/v1/users/1 \
-  -H "Authorization: Bearer $NEW_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"username":"admin","email":"admin@localhost","role":"admin","is_active":false}'
+# Option 2: API call
+curl -sX POST http://localhost:8080/api/v1/auth/change-password \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"current_password":"admin","new_password":"<strong-password>"}'
 ```
 
 Do this before exposing the API, and firewall `server.api_addr` to trusted hosts regardless.

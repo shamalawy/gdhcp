@@ -4,10 +4,11 @@
 
 | Version | Supported | EOL |
 | --- | --- | --- |
-| 0.1.x | Yes | TBD (post-1.0 release) |
-| < 0.1.0 | No | N/A |
+| 0.3.x | Yes | TBD (post-1.0 release) |
+| 0.2.x | Security fixes only | Superseded by 0.3.0 |
+| < 0.2.0 | No | N/A |
 
-This is a pre-1.0 release. API and database schema may change before 1.0. Security updates will be available as 0.1.x patch releases.
+This is a pre-1.0 release. API and database schema may change before 1.0. Security updates will be available as 0.3.x patch releases.
 
 ## Reporting a vulnerability
 
@@ -28,11 +29,16 @@ Expected response time: within 7 days of report submission. We will work with yo
 
 ### Authentication and authorization
 
-- **API access** requires JWT session or long-lived API token (bearer token)
-- **RBAC roles**: admin (full access), operator (all CRUD except users/tokens/cluster config), viewer (read-only)
-- **Default admin credential** (`admin`/`admin`) is seeded in migration 0003_seed_admin.sql for first login
-  - **There is currently no in-product way to change this password**
-  - See [README.md "Security note: default credentials"](README.md#security-note-default-credentials) for mitigation strategies
+- **API access** requires JWT session or long-lived API token (bearer token, SHA-256 hashed at rest)
+- **Live session validation**: every JWT request verifies live account active status and role against the user store, so deactivation or role demotion takes effect immediately
+- **RBAC roles**: `admin` (full access including users, tokens, cluster config, audit log, and running config), `operator` (IPAM & DHCP CRUD except users/tokens/cluster config), `viewer` (read-only)
+- **Password management**:
+  - Any authenticated user can rotate their own password via `POST /api/v1/auth/change-password`, the UI user menu, or `gdhcp password`
+  - Admins can reset any user's password via `POST /api/v1/users/{user_id}/password`, the Admin → Users table, or `gdhcp user set-password`
+  - Self-lockout and last-admin guards prevent deleting, deactivating, or demoting yourself or the last active admin
+- **Default admin credential** (`admin`/`admin`) is seeded in migration `0003_seed_admin.sql` for first login
+  - `POST /api/v1/auth/login` and `GET /api/v1/auth/me` report `is_default_password: true` while `admin`/`admin` is still active, and the UI shows a prominent banner prompting immediate rotation
+  - See [README.md "Security note: default credentials"](README.md#security-note-default-credentials) for rotation steps
 
 ### DHCP surface
 
@@ -91,9 +97,8 @@ See the relevant deployment guide in docs/deploy/ for hardening instructions.
 
 ## Known limitations
 
-- **Password reset**: there is no password-change endpoint. `PUT /api/v1/users/{id}` accepts no `password` field, so an existing account's password cannot be changed in-product. The supported mitigation for the seeded `admin`/`admin` account is to create a replacement admin (`POST /api/v1/users` does take a password) and then deactivate user 1 — see [docs/MANUAL.md](docs/MANUAL.md) section 3.1
 - **Multi-tenancy**: gdhcp is single-tenant (one VRF hierarchy, one admin scope); multi-org isolation must be provided at deployment level (separate instances or reverse proxy routing)
-- **Audit logging**: audit trail exists for RBAC-protected mutations but is not cryptographically signed or tamper-evident; suitable for compliance audits on trusted infrastructure only
+- **Audit logging**: admin-only audit trail records RBAC-protected mutations and login events (with secrets redacted), but is not cryptographically signed or tamper-evident; suitable for compliance audits on trusted infrastructure only
 
 ## Security audits
 
