@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -18,6 +19,7 @@ import { ApiErrorEnvelope } from '../shared/models';
     ReactiveFormsModule,
     MatCardModule,
     MatFormFieldModule,
+    MatIconModule,
     MatInputModule,
     MatButtonModule,
     MatProgressSpinnerModule,
@@ -25,10 +27,16 @@ import { ApiErrorEnvelope } from '../shared/models';
   template: `
     <div class="login-page">
       <mat-card class="login-card">
-        <mat-card-header>
-          <mat-card-title>gdhcp</mat-card-title>
-          <mat-card-subtitle>Sign in to manage IPAM &amp; DHCP</mat-card-subtitle>
-        </mat-card-header>
+        <div class="brand-row">
+          <div class="brand-badge">
+            <mat-icon>dns</mat-icon>
+          </div>
+          <div>
+            <h1 class="brand-title">gdhcp</h1>
+            <p class="brand-subtitle">High-availability DHCP &amp; IP Address Management</p>
+          </div>
+        </div>
+
         <mat-card-content>
           <form [formGroup]="form" (ngSubmit)="submit()">
             <mat-form-field appearance="outline" class="full-width">
@@ -40,11 +48,20 @@ import { ApiErrorEnvelope } from '../shared/models';
               <mat-label>Password</mat-label>
               <input
                 matInput
-                type="password"
+                [type]="showPassword() ? 'text' : 'password'"
                 formControlName="password"
                 autocomplete="current-password"
                 required
               />
+              <button
+                mat-icon-button
+                matSuffix
+                type="button"
+                (click)="showPassword.set(!showPassword())"
+                [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+              >
+                <mat-icon>{{ showPassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
             </mat-form-field>
 
             @if (errorMessage()) {
@@ -55,7 +72,7 @@ import { ApiErrorEnvelope } from '../shared/models';
               mat-flat-button
               color="primary"
               type="submit"
-              class="full-width"
+              class="full-width submit-btn"
               [disabled]="form.invalid || submitting()"
             >
               @if (submitting()) {
@@ -76,16 +93,55 @@ import { ApiErrorEnvelope } from '../shared/models';
         display: flex;
         align-items: center;
         justify-content: center;
+        padding: 16px;
         background: var(--bg-secondary);
       }
 
       .login-card {
         width: 100%;
-        max-width: 360px;
+        max-width: 390px;
+        padding: 8px 4px 12px;
+      }
+
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px 16px 12px;
+      }
+
+      .brand-badge {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: var(--bg-highlight);
+        color: var(--primary-color);
+        flex: 0 0 auto;
+      }
+
+      .brand-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+      }
+
+      .brand-subtitle {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: var(--text-secondary);
       }
 
       .full-width {
         width: 100%;
+      }
+
+      .submit-btn {
+        height: 42px;
+        margin-top: 4px;
       }
 
       form {
@@ -108,6 +164,7 @@ export class LoginComponent {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
+  readonly showPassword = signal(false);
   readonly submitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
 

@@ -14,11 +14,13 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { Subject, debounceTime, distinctUntilChanged } from 'rxjs';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { User } from '../../shared/models';
 import { UserDialogComponent } from './user-dialog.component';
+import { ResetPasswordDialogComponent } from './reset-password-dialog.component';
 import { extractErrorMessage } from '../http-error.util';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -99,13 +101,26 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
               <button mat-icon-button matTooltip="API tokens" [routerLink]="['/admin', 'users', u.id, 'tokens']">
                 <mat-icon>vpn_key</mat-icon>
               </button>
+              <button mat-icon-button matTooltip="Reset password" (click)="openResetPassword(u)">
+                <mat-icon>lock_reset</mat-icon>
+              </button>
               <button mat-icon-button matTooltip="Edit" (click)="openEdit(u)">
                 <mat-icon>edit</mat-icon>
               </button>
-              <button mat-icon-button [matTooltip]="u.is_active ? 'Deactivate' : 'Activate'" (click)="toggleActive(u)">
+              <button
+                mat-icon-button
+                [disabled]="isSelf(u)"
+                [matTooltip]="isSelf(u) ? 'Cannot deactivate your own account' : (u.is_active ? 'Deactivate' : 'Activate')"
+                (click)="toggleActive(u)"
+              >
                 <mat-icon>{{ u.is_active ? 'block' : 'check_circle' }}</mat-icon>
               </button>
-              <button mat-icon-button matTooltip="Delete" (click)="remove(u)">
+              <button
+                mat-icon-button
+                [disabled]="isSelf(u)"
+                [matTooltip]="isSelf(u) ? 'Cannot delete your own account' : 'Delete'"
+                (click)="remove(u)"
+              >
                 <mat-icon>delete</mat-icon>
               </button>
             </td>
@@ -173,6 +188,16 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
         color: var(--primary-color);
       }
 
+      .role-operator {
+        background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+        color: var(--accent-color);
+      }
+
+      .role-viewer {
+        background: var(--bg-secondary);
+        color: var(--text-secondary);
+      }
+
       .status-badge {
         font-size: 12px;
         color: var(--text-secondary);
@@ -192,6 +217,7 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 })
 export class UsersListComponent implements OnInit {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly dialog = inject(MatDialog);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly snackBar = inject(MatSnackBar);
@@ -237,6 +263,21 @@ export class UsersListComponent implements OnInit {
         if (user) {
           this.snackBar.open(`User "${user.username}" created`, 'Dismiss', { duration: 3000 });
           this.load();
+        }
+      });
+  }
+
+  isSelf(user: User): boolean {
+    return this.auth.username() === user.username;
+  }
+
+  openResetPassword(user: User): void {
+    this.dialog
+      .open(ResetPasswordDialogComponent, { width: '440px', data: { user } })
+      .afterClosed()
+      .subscribe((updated: boolean | undefined) => {
+        if (updated) {
+          this.snackBar.open(`Password updated for "${user.username}"`, 'Dismiss', { duration: 3000 });
         }
       });
   }

@@ -6,6 +6,7 @@ import {
   APIToken,
   AuditLog,
   BootstrapClusterRequest,
+  ChangePasswordRequest,
   ChartPoint,
   Cluster,
   ClusterHealth,
@@ -24,6 +25,7 @@ import {
   CreateTemplateRequest,
   CreateUserRequest,
   CreateVRFRequest,
+  CurrentUser,
   DHCPClient,
   DHCPLease,
   LeaseBulkRequest,
@@ -59,6 +61,7 @@ import {
   RefreshRequest,
   RefreshResponse,
   RegisterServerRequest,
+  ResetPasswordRequest,
   RunningConfig,
   SearchResult,
   SetOptionValueRequest,
@@ -146,6 +149,14 @@ export class ApiService {
     return this.create<RefreshResponse>('/auth/refresh', body);
   }
 
+  me(): Observable<CurrentUser> {
+    return this.get<CurrentUser>('/auth/me');
+  }
+
+  changePassword(body: ChangePasswordRequest): Observable<MessageResponse> {
+    return this.create<MessageResponse>('/auth/change-password', body);
+  }
+
   // -- Users & API tokens ---------------------------------------------------
 
   listUsers(params?: ListParams): Observable<Paginated<User>> {
@@ -164,12 +175,16 @@ export class ApiService {
     return this.update<User>(`/users/${userId}`, body);
   }
 
+  resetUserPassword(userId: number, body: ResetPasswordRequest): Observable<MessageResponse> {
+    return this.create<MessageResponse>(`/users/${userId}/password`, body);
+  }
+
   deleteUser(userId: number): Observable<MessageResponse> {
     return this.remove(`/users/${userId}`);
   }
 
-  listUserTokens(userId: number, params?: ListParams): Observable<Paginated<APIToken>> {
-    return this.list<APIToken>(`/users/${userId}/tokens`, params);
+  listUserTokens(userId: number, params?: ListParams): Observable<APIToken[]> {
+    return this.listArray<APIToken>(`/users/${userId}/tokens`, params);
   }
 
   createUserToken(userId: number, body: CreateAPITokenRequest): Observable<CreateAPITokenResponse> {
@@ -636,7 +651,7 @@ export class ApiService {
   // -- Audit & admin --------------------------------------------------------
 
   auditLog(
-    params?: ListParams & { filter?: string; entity_type?: string; entity_id?: string },
+    params?: ListParams & { action?: string; filter?: string; entity_type?: string; entity_id?: string },
   ): Observable<Paginated<AuditLog>> {
     return this.list<AuditLog>('/audit/log', params);
   }

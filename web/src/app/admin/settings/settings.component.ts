@@ -22,6 +22,23 @@ function statusFor(status: HealthResponse['status'] | null): EntityStatus {
   }
 }
 
+const CONFIG_LABELS: Readonly<Record<string, string>> = {
+  api_addr: 'API & Web UI listen address',
+  api_tls_enabled: 'API TLS enabled',
+  database_dsn: 'PostgreSQL DSN (redacted)',
+  ha_enabled: 'High availability enabled',
+  ha_cluster_id: 'HA cluster ID',
+  dhcp_enabled: 'DHCP packet engine active',
+  dhcp_interfaces: 'Bound DHCP interfaces',
+  logging_level: 'Log level',
+  logging_format: 'Log format',
+  metrics_addr: 'Prometheus metrics address',
+};
+
+function formatConfigLabel(key: string): string {
+  return CONFIG_LABELS[key] ?? key.replace(/_/g, ' ');
+}
+
 function formatConfigValue(v: unknown): string {
   if (v === null || v === undefined) return '—';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
@@ -85,7 +102,11 @@ function formatConfigValue(v: unknown): string {
 
     <section class="gdhcp-card">
       <h2>Running configuration</h2>
-      <p class="hint plain">Read-only — reflects the config this node loaded at startup (file + env + defaults).</p>
+      <p class="hint plain">
+        Read-only snapshot of startup settings loaded from <code class="gdhcp-mono">config.yaml</code> and
+        <code class="gdhcp-mono">GDHCP_*</code> environment variables (secrets redacted). Update the config file or
+        environment and restart the service to change these values.
+      </p>
       @if (loadingConfig()) {
         <p class="hint">Loading…</p>
       } @else if (configEntries().length === 0) {
@@ -95,7 +116,10 @@ function formatConfigValue(v: unknown): string {
           <tbody>
             @for (entry of configEntries(); track entry.key) {
               <tr>
-                <td class="config-key gdhcp-mono">{{ entry.key }}</td>
+                <td class="config-label">
+                  <span class="label-main">{{ entry.label }}</span>
+                  <span class="label-key gdhcp-mono">{{ entry.key }}</span>
+                </td>
                 <td class="config-value gdhcp-mono">{{ entry.value }}</td>
               </tr>
             }
@@ -179,11 +203,22 @@ function formatConfigValue(v: unknown): string {
         vertical-align: top;
       }
 
-      .config-key {
-        color: var(--text-secondary);
+      .config-label {
         white-space: nowrap;
         width: 1%;
         padding-right: 24px;
+      }
+
+      .label-main {
+        display: block;
+        font-size: 13px;
+        color: var(--text-primary);
+      }
+
+      .label-key {
+        display: block;
+        font-size: 11px;
+        color: var(--text-secondary);
       }
 
       .config-value {
@@ -207,7 +242,11 @@ export class SettingsComponent implements OnInit {
   readonly configEntries = computed(() => {
     const config = this.config();
     if (!config) return [];
-    return Object.entries(config).map(([key, value]) => ({ key, value: formatConfigValue(value) }));
+    return Object.entries(config).map(([key, value]) => ({
+      key,
+      label: formatConfigLabel(key),
+      value: formatConfigValue(value),
+    }));
   });
 
   ngOnInit(): void {

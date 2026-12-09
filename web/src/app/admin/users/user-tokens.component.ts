@@ -13,13 +13,12 @@ import { ApiService } from '../../shared/api.service';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
-import { APIToken, Paginated, User } from '../../shared/models';
+import { APIToken, User } from '../../shared/models';
 import { CreateTokenDialogComponent } from './create-token-dialog.component';
 import { extractErrorMessage } from '../http-error.util';
 
 /** `/admin/users/:id/tokens` — API token list + create/revoke for one user.
- * The raw token value is never available here (only at creation, per A14) —
- * see create-token-dialog.component.ts. */
+ * The raw token value is only returned once at creation time. */
 @Component({
   selector: 'app-user-tokens',
   standalone: true,
@@ -35,6 +34,14 @@ import { extractErrorMessage } from '../http-error.util';
         New token
       </button>
     </app-page-header>
+
+    <div class="usage-note gdhcp-card">
+      <mat-icon>info</mat-icon>
+      <span>
+        Authenticate CLI or automation scripts with <code class="gdhcp-mono">Authorization: Bearer gdhcp_…</code>
+        or <code class="gdhcp-mono">gdhcp --token gdhcp_…</code>. Raw tokens are shown once at creation and stored hashed.
+      </span>
+    </div>
 
     @if (loading()) {
       <p class="hint">Loading tokens…</p>
@@ -80,6 +87,20 @@ import { extractErrorMessage } from '../http-error.util';
   `,
   styles: [
     `
+      .usage-note {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .usage-note mat-icon {
+        color: var(--primary-color);
+        flex: 0 0 auto;
+      }
+
       .hint {
         color: var(--text-secondary);
         font-size: 13px;
@@ -157,10 +178,10 @@ export class UserTokensComponent implements OnInit {
   private load(): void {
     this.loading.set(true);
     this.api
-      .listUserTokens(this.userId, { limit: 100 })
-      .pipe(catchError(() => of<Paginated<APIToken>>({ items: [], total: 0, limit: 0, offset: 0 })))
-      .subscribe((res) => {
-        this.tokens.set(res.items);
+      .listUserTokens(this.userId)
+      .pipe(catchError(() => of([] as APIToken[])))
+      .subscribe((tokens) => {
+        this.tokens.set(tokens ?? []);
         this.loading.set(false);
       });
   }

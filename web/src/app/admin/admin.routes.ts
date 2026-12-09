@@ -1,12 +1,14 @@
 import { Routes } from '@angular/router';
 import { adminGuard } from './admin.guard';
+import { AdminShellComponent } from './layout/admin-shell.component';
 
 /** Mounted at `/admin` by app.routes.ts. Every route here requires the
- * admin role (per A15) — enforced by `adminGuard` on the wrapping empty-path
- * route so it applies to the whole subtree in one place. */
+ * admin role — enforced by `adminGuard` on the wrapping route so it applies
+ * to the whole subtree in one place. */
 export const ADMIN_ROUTES: Routes = [
   {
     path: '',
+    component: AdminShellComponent,
     canActivate: [adminGuard],
     canActivateChild: [adminGuard],
     children: [

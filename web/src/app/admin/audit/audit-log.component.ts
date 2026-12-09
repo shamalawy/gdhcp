@@ -17,8 +17,35 @@ import { EmptyStateComponent } from '../../shared/components/empty-state/empty-s
 import { AuditAction, AuditLog, Paginated, User } from '../../shared/models';
 import { extractErrorMessage } from '../http-error.util';
 
-const ACTIONS: AuditAction[] = ['create', 'update', 'delete', 'lease_assign', 'lease_release', 'failover', 'login', 'logout'];
-const ENTITY_TYPES = ['vrf', 'prefix', 'scope', 'pool', 'reservation', 'lease', 'option', 'template', 'tag', 'cluster', 'user'];
+const ACTIONS: AuditAction[] = [
+  'create',
+  'update',
+  'delete',
+  'lease_assign',
+  'lease_release',
+  'failover',
+  'login',
+  'login_failed',
+  'logout',
+];
+const ENTITY_TYPES = [
+  'vrf',
+  'prefix',
+  'vlan',
+  'vlan_group',
+  'scope',
+  'pool',
+  'reservation',
+  'lease',
+  'option_catalog',
+  'option_value',
+  'template',
+  'tag',
+  'cluster',
+  'cluster_server',
+  'user',
+  'api_token',
+];
 
 const ACTION_CLASS: Record<string, string> = {
   create: 'action-create',
@@ -28,28 +55,32 @@ const ACTION_CLASS: Record<string, string> = {
   lease_release: 'action-neutral',
   failover: 'action-warn',
   login: 'action-neutral',
+  login_failed: 'action-delete',
   logout: 'action-neutral',
 };
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100];
 
-/** Only entity types whose detail routes are guaranteed by the scaffold's
- * BINDING CONTRACT (app.routes.ts) or owned directly by this unit get a
- * click-through link; everything else renders as plain text rather than
- * risk a dead link to a route another unit hasn't necessarily built at the
- * path this guesses. See notes_for_integration. */
 function entityLink(entityType: string, entityId: string): string[] | null {
   switch (entityType) {
+    case 'vrf':
+      return ['/ipam', 'vrfs', entityId];
     case 'prefix':
       return ['/ipam', 'prefixes', entityId];
+    case 'vlan':
+      return ['/ipam', 'vlans', entityId];
     case 'scope':
       return ['/dhcp', 'scopes', entityId];
     case 'pool':
       return ['/dhcp', 'pools', entityId];
+    case 'template':
+      return ['/dhcp', 'templates', entityId];
+    case 'lease':
+      return ['/dhcp', 'leases', entityId];
     case 'cluster':
       return ['/ha', 'clusters', entityId];
     case 'user':
-      return ['/admin', 'users', entityId];
+      return ['/admin', 'users'];
     default:
       return null;
   }
@@ -137,7 +168,7 @@ function formatValue(v: unknown): string {
           <ng-container matColumnDef="action">
             <th mat-header-cell *matHeaderCellDef>Action</th>
             <td mat-cell *matCellDef="let e">
-              <span class="action-chip" [class]="actionClass(e.action)">{{ e.action }}</span>
+              <span class="action-chip" [class]="actionClass(e.action)">{{ formatAction(e.action) }}</span>
             </td>
           </ng-container>
 
@@ -151,6 +182,11 @@ function formatValue(v: unknown): string {
                 <span class="entity-name">{{ e.entity_name || e.entity_id }}</span>
               }
             </td>
+          </ng-container>
+
+          <ng-container matColumnDef="ip">
+            <th mat-header-cell *matHeaderCellDef>Source IP</th>
+            <td mat-cell *matCellDef="let e" class="gdhcp-mono">{{ e.ip_address || '—' }}</td>
           </ng-container>
 
           <ng-container matColumnDef="expand">
@@ -332,7 +368,7 @@ export class AuditLogComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly snackBar = inject(MatSnackBar);
 
-  readonly columns = ['time', 'user', 'action', 'entity', 'expand'];
+  readonly columns = ['time', 'user', 'action', 'entity', 'ip', 'expand'];
   readonly actions = ACTIONS;
   readonly entityTypes = ENTITY_TYPES;
   readonly pageSizeOptions = PAGE_SIZE_OPTIONS;
@@ -389,6 +425,10 @@ export class AuditLogComponent implements OnInit {
     return ACTION_CLASS[action] ?? '';
   }
 
+  formatAction(action: string): string {
+    return action.replace(/_/g, ' ');
+  }
+
   link(entry: AuditLog): string[] | null {
     return entityLink(entry.entity_type, entry.entity_id);
   }
@@ -408,7 +448,7 @@ export class AuditLogComponent implements OnInit {
       .auditLog({
         limit: this.pageSize(),
         offset: this.pageIndex() * this.pageSize(),
-        filter: this.actionFilter ?? undefined,
+        action: this.actionFilter ?? undefined,
         entity_type: this.entityTypeFilter ?? undefined,
       })
       .subscribe({

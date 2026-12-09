@@ -3,6 +3,7 @@ import { Injectable, computed, signal } from '@angular/core';
 import { Observable, finalize, map, shareReplay, tap, throwError } from 'rxjs';
 
 import {
+  CurrentUser,
   LoginRequest,
   LoginResponse,
   MessageResponse,
@@ -70,11 +71,18 @@ function loadSession(): Session | null {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly sessionSignal = signal<Session | null>(loadSession());
+  private readonly defaultPasswordSignal = signal(false);
 
   readonly session = this.sessionSignal.asReadonly();
   readonly isAuthenticated = computed(() => this.sessionSignal() !== null);
   readonly username = computed(() => this.sessionSignal()?.username ?? null);
   readonly role = computed(() => this.sessionSignal()?.role ?? null);
+  readonly isAdmin = computed(() => this.role() === 'admin');
+  readonly isOperator = computed(() => {
+    const r = this.role();
+    return r === 'admin' || r === 'operator';
+  });
+  readonly isDefaultPassword = this.defaultPasswordSignal.asReadonly();
 
   /** The single in-flight refresh, shared by every caller; see refresh(). */
   private refreshInFlight: Observable<Session> | null = null;
@@ -87,8 +95,32 @@ export class AuthService {
 
   login(credentials: LoginRequest): Observable<LoginResponse> {
     return this.http.post<LoginResponse>('/api/v1/auth/login', credentials).pipe(
-      tap((res) => this.persist(this.sessionFrom(res, credentials.username))),
+      tap((res) => {
+        this.defaultPasswordSignal.set(Boolean(res.is_default_password));
+        this.persist(this.sessionFrom(res, credentials.username));
+      }),
     );
+  }
+
+  /** Syncs default-password status and live role from GET /api/v1/auth/me. */
+  refreshCurrentUser(): void {
+    if (!this.isAuthenticated()) return;
+    this.http.get<CurrentUser>('/api/v1/auth/me').subscribe({
+      next: (me) => {
+        this.defaultPasswordSignal.set(Boolean(me.is_default_password));
+        const cur = this.sessionSignal();
+        if (cur && (cur.username !== me.username || cur.role !== me.role)) {
+          this.persist({ ...cur, username: me.username, role: me.role });
+        }
+      },
+      error: () => {
+        // Non-fatal: 401 is already handled by authInterceptor.
+      },
+    });
+  }
+
+  clearDefaultPasswordFlag(): void {
+    this.defaultPasswordSignal.set(false);
   }
 
   /** Trades the stored refresh token for a fresh access token.
@@ -144,6 +176,7 @@ export class AuthService {
    * `/auth/logout` with an already-invalid token would just 401 again). */
   clear(): void {
     this.sessionSignal.set(null);
+    this.defaultPasswordSignal.set(false);
     this.refreshInFlight = null;
     try {
       localStorage.removeItem(STORAGE_KEY);

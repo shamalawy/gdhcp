@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, ElementRef, HostListener, Signal, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatListModule } from '@angular/material/list';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatToolbarModule } from '@angular/material/toolbar';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { EMPTY, Subject } from 'rxjs';
 import { catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
@@ -15,16 +17,14 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 import { ApiService } from '../shared/api.service';
 import { AuthService } from '../auth/auth.service';
+import { ChangePasswordDialogComponent } from '../auth/change-password-dialog.component';
 import { ApiErrorEnvelope, SearchEntityType, SearchResult } from '../shared/models';
 
 interface NavLink {
   label: string;
   path: string;
   icon: string;
-  /** Rendered indented under the parent, always visible. VLANs is the one
-   * IPAM page the prefix tree cannot reach — it is the layer-2 axis, not a
-   * node in the layer-3 hierarchy — so it needs a nav entry of its own
-   * rather than a button tucked into the IPAM overview's header. */
+  adminOnly?: boolean;
   children?: NavLink[];
 }
 
@@ -38,7 +38,8 @@ const NAV_LINKS: NavLink[] = [
   },
   { label: 'DHCP', path: '/dhcp', icon: 'dns' },
   { label: 'Clusters', path: '/ha', icon: 'hub' },
-  { label: 'Admin', path: '/admin', icon: 'admin_panel_settings' },
+  { label: 'Admin', path: '/admin', icon: 'admin_panel_settings', adminOnly: true },
+  { label: 'Guide & Docs', path: '/docs', icon: 'menu_book' },
 ];
 
 /** Reading order for the overlay's result groups: the IPAM hierarchy, then
@@ -118,16 +119,22 @@ function loadThemePreference(): ThemePreference {
     MatProgressBarModule,
     MatSidenavModule,
     MatToolbarModule,
+    MatTooltipModule,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-sidenav-container class="shell">
-      <mat-sidenav mode="side" [opened]="true" class="sidenav">
-        <a class="brand" routerLink="/dashboard" aria-label="gdhcp — go to the dashboard">gdhcp</a>
+      <mat-sidenav
+        [mode]="isMobile() ? 'over' : 'side'"
+        [opened]="!isMobile() || mobileNavOpen()"
+        (closedStart)="mobileNavOpen.set(false)"
+        class="sidenav"
+      >
+        <a class="brand" routerLink="/dashboard" (click)="closeMobileNav()" aria-label="gdhcp — go to the dashboard">gdhcp</a>
 
         <mat-nav-list class="nav-links">
-          @for (link of navLinks; track link.path) {
-            <a mat-list-item [routerLink]="link.path" routerLinkActive="active-link">
+          @for (link of visibleNavLinks(); track link.path) {
+            <a mat-list-item [routerLink]="link.path" routerLinkActive="active-link" (click)="closeMobileNav()">
               <mat-icon matListItemIcon>{{ link.icon }}</mat-icon>
               <span matListItemTitle>{{ link.label }}</span>
             </a>
@@ -138,6 +145,7 @@ function loadThemePreference(): ThemePreference {
                   class="sub-link"
                   [routerLink]="child.path"
                   routerLinkActive="active-link"
+                  (click)="closeMobileNav()"
                 >
                   <mat-icon matListItemIcon>{{ child.icon }}</mat-icon>
                   <span matListItemTitle>{{ child.label }}</span>
@@ -150,6 +158,12 @@ function loadThemePreference(): ThemePreference {
 
       <mat-sidenav-content>
         <mat-toolbar class="toolbar">
+          @if (isMobile()) {
+            <button mat-icon-button type="button" (click)="mobileNavOpen.set(!mobileNavOpen())" aria-label="Toggle navigation menu">
+              <mat-icon>menu</mat-icon>
+            </button>
+          }
+
           <button
             type="button"
             class="search-trigger"
@@ -163,7 +177,11 @@ function loadThemePreference(): ThemePreference {
 
           <span class="spacer"></span>
 
-          <button mat-icon-button (click)="cycleTheme()" [attr.aria-label]="'Theme: ' + theme()">
+          <a mat-icon-button routerLink="/docs" matTooltip="Guide &amp; documentation" aria-label="Guide and documentation">
+            <mat-icon>help_outline</mat-icon>
+          </a>
+
+          <button mat-icon-button (click)="cycleTheme()" [matTooltip]="'Theme: ' + theme()" [attr.aria-label]="'Theme: ' + theme()">
             <mat-icon>{{ themeIcon() }}</mat-icon>
           </button>
 
@@ -171,17 +189,38 @@ function loadThemePreference(): ThemePreference {
             <mat-icon>account_circle</mat-icon>
           </button>
           <mat-menu #userMenu="matMenu">
-            <div class="menu-username">{{ username() ?? 'Signed in' }}</div>
-            <button mat-menu-item routerLink="/admin/users">
-              <mat-icon>manage_accounts</mat-icon>
-              <span>Users</span>
+            <div class="menu-user-header">
+              <span class="menu-username">{{ username() ?? 'Signed in' }}</span>
+              @if (role(); as r) {
+                <span class="menu-role">{{ r }}</span>
+              }
+            </div>
+            <button mat-menu-item (click)="openChangePassword()">
+              <mat-icon>lock</mat-icon>
+              <span>Change password</span>
             </button>
+            @if (isAdmin()) {
+              <button mat-menu-item routerLink="/admin/users">
+                <mat-icon>manage_accounts</mat-icon>
+                <span>Users &amp; Admin</span>
+              </button>
+            }
             <button mat-menu-item (click)="logout()">
               <mat-icon>logout</mat-icon>
               <span>Sign out</span>
             </button>
           </mat-menu>
         </mat-toolbar>
+
+        @if (isDefaultPassword()) {
+          <div class="security-banner" role="alert">
+            <mat-icon>warning</mat-icon>
+            <span>
+              You are signed in with the default <strong>admin</strong> password. Change it now before exposing this server to a network.
+            </span>
+            <button mat-stroked-button (click)="openChangePassword()">Change password now</button>
+          </div>
+        }
 
         <main class="content">
           <router-outlet />
@@ -337,16 +376,66 @@ function loadThemePreference(): ThemePreference {
         flex: 1;
       }
 
-      .menu-username {
+      .menu-user-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
         padding: 8px 16px;
-        font-size: 12px;
+        border-bottom: 1px solid var(--divider-color);
+      }
+
+      .menu-username {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .menu-role {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--bg-secondary);
         color: var(--text-secondary);
+      }
+
+      .security-banner {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 24px;
+        background: color-mix(in srgb, var(--status-warn) 16%, var(--bg-primary));
+        border-bottom: 1px solid color-mix(in srgb, var(--status-warn) 45%, var(--border-color));
+        color: var(--text-primary);
+        font-size: 13px;
+      }
+
+      .security-banner mat-icon {
+        color: var(--status-warn);
+        flex: 0 0 auto;
+      }
+
+      .security-banner span {
+        flex: 1;
+        min-width: 220px;
       }
 
       .content {
         padding: 16px 24px;
         min-height: calc(100vh - 64px);
         box-sizing: border-box;
+      }
+
+      @media (max-width: 640px) {
+        .content {
+          padding: 12px 14px;
+        }
+        .kbd {
+          display: none;
+        }
       }
 
       .search-overlay {
@@ -468,10 +557,17 @@ function loadThemePreference(): ThemePreference {
 export class ShellComponent {
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
+  private readonly dialog = inject(MatDialog);
   private readonly router = inject(Router);
 
-  readonly navLinks = NAV_LINKS;
+  readonly visibleNavLinks = computed(() => NAV_LINKS.filter((l) => !l.adminOnly || this.auth.isAdmin()));
   readonly username: Signal<string | null> = this.auth.username;
+  readonly role = this.auth.role;
+  readonly isAdmin = this.auth.isAdmin;
+  readonly isDefaultPassword = this.auth.isDefaultPassword;
+
+  readonly isMobile = signal(typeof window !== 'undefined' ? window.innerWidth < 960 : false);
+  readonly mobileNavOpen = signal(false);
 
   readonly searchOpen = signal(false);
   readonly searchLoading = signal(false);
@@ -518,6 +614,8 @@ export class ShellComponent {
   private readonly query$ = new Subject<string>();
 
   constructor() {
+    this.auth.refreshCurrentUser();
+
     effect(() => {
       const pref = this.themeSignal();
       const root = document.documentElement;
@@ -565,6 +663,13 @@ export class ShellComponent {
       });
   }
 
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    const mobile = typeof window !== 'undefined' ? window.innerWidth < 960 : false;
+    this.isMobile.set(mobile);
+    if (!mobile) this.mobileNavOpen.set(false);
+  }
+
   @HostListener('window:keydown', ['$event'])
   onGlobalKeydown(event: KeyboardEvent): void {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -573,6 +678,14 @@ export class ShellComponent {
     } else if (event.key === 'Escape' && this.searchOpen()) {
       this.closeSearch();
     }
+  }
+
+  closeMobileNav(): void {
+    if (this.isMobile()) this.mobileNavOpen.set(false);
+  }
+
+  openChangePassword(): void {
+    this.dialog.open(ChangePasswordDialogComponent, { width: '440px' });
   }
 
   openSearch(): void {

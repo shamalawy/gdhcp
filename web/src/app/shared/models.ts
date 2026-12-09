@@ -72,6 +72,26 @@ export interface LoginResponse {
   /** Long-lived token used to mint a new access token without re-entering
    * credentials. Optional because the field is `omitempty` server-side. */
   refresh_token?: string;
+  is_default_password?: boolean;
+}
+
+export interface CurrentUser {
+  id: number;
+  username: string;
+  email: string;
+  role: UserRole;
+  description: string | null;
+  is_active: boolean;
+  is_default_password: boolean;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+export interface ResetPasswordRequest {
+  new_password: string;
 }
 
 export interface RefreshRequest {
@@ -932,6 +952,7 @@ export type AuditAction =
   | 'lease_release'
   | 'failover'
   | 'login'
+  | 'login_failed'
   | 'logout';
 
 export interface AuditLog {
