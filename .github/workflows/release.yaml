@@ -98,7 +98,8 @@ jobs:
           name: release-tarballs
           path: dist/release
       - name: install nfpm
-        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+        # Pin to the latest Go 1.26-compatible nfpm release; @latest (v2.49+) requires Go 1.27+.
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
       - name: build deb and rpm for both architectures
         # PKG_VERSION drops the leading "v": a Debian version must start with a
         # digit, so "v0.1.0" produces an invalid package. nfpm.yaml reads
