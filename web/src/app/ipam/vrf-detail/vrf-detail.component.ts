@@ -10,6 +10,7 @@ import { Observable, forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { IPAMPrefix, Tag, VRF } from '../../shared/models';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { DescriptionFieldComponent } from '../../shared/components/description-field/description-field.component';
@@ -60,18 +61,20 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50];
     } @else {
     @if (vrf(); as vrf) {
       <app-page-header [title]="vrf.name" [breadcrumbs]="[{ label: 'IPAM', link: '/ipam' }, { label: vrf.name }]">
-        <button mat-stroked-button (click)="openEditVrf(vrf)">
-          <mat-icon>edit</mat-icon>
-          Edit VRF
-        </button>
-        <button mat-stroked-button color="warn" (click)="confirmDeleteVrf(vrf)">
-          <mat-icon>delete</mat-icon>
-          Delete VRF
-        </button>
-        <button mat-flat-button color="primary" (click)="openAddPrefix(vrf)">
-          <mat-icon>add</mat-icon>
-          Add prefix
-        </button>
+        @if (isOperator()) {
+          <button mat-stroked-button (click)="openEditVrf(vrf)">
+            <mat-icon>edit</mat-icon>
+            Edit VRF
+          </button>
+          <button mat-stroked-button color="warn" (click)="confirmDeleteVrf(vrf)">
+            <mat-icon>delete</mat-icon>
+            Delete VRF
+          </button>
+          <button mat-flat-button color="primary" (click)="openAddPrefix(vrf)">
+            <mat-icon>add</mat-icon>
+            Add prefix
+          </button>
+        }
       </app-page-header>
 
       <div class="gdhcp-card header-card">
@@ -91,12 +94,13 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50];
           <span class="label">Description</span>
           <app-description-field
             [value]="vrf.description"
+            [editable]="isOperator()"
             (save)="saveDescription(vrf, $event)"
           />
         </div>
         <div class="header-row">
           <span class="label">Tags</span>
-          <app-tag-chips [tags]="tags()" [editable]="true" (tagAdd)="addTag(vrf, $event)" (tagRemove)="removeTag(vrf, $event)" />
+          <app-tag-chips [tags]="tags()" [editable]="isOperator()" (tagAdd)="addTag(vrf, $event)" (tagRemove)="removeTag(vrf, $event)" />
         </div>
       </div>
 
@@ -118,10 +122,12 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50];
           title="No top-level prefixes yet"
           message="Add an aggregate or subnet to start building this VRF's address hierarchy."
         >
-          <button mat-flat-button color="primary" (click)="openAddPrefix(vrf)">
-            <mat-icon>add</mat-icon>
-            Add prefix
-          </button>
+          @if (isOperator()) {
+            <button mat-flat-button color="primary" (click)="openAddPrefix(vrf)">
+              <mat-icon>add</mat-icon>
+              Add prefix
+            </button>
+          }
         </app-empty-state>
       } @else {
         <div class="gdhcp-card">
@@ -219,12 +225,15 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50];
 })
 export class VrfDetailComponent implements OnInit {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly entityTags = inject(EntityTagsService);
   private readonly dialog = inject(MatDialog);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+
+  readonly isOperator = this.auth.isOperator;
 
   /** Bound from the `:id` route param via `withComponentInputBinding()`
    * (app.config.ts). */

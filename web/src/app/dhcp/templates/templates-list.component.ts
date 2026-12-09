@@ -9,6 +9,7 @@ import { EmptyStateComponent } from '../../shared/components/empty-state/empty-s
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { DHCPTemplate } from '../../shared/models';
 import { NotifyService } from '../shared/notify.service';
 import { TemplateFormDialogComponent, TemplateFormDialogData, TemplateFormResult } from './template-form-dialog.component';
@@ -20,9 +21,11 @@ import { TemplateFormDialogComponent, TemplateFormDialogData, TemplateFormResult
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-page-header title="DHCP Templates">
-      <button mat-flat-button color="primary" (click)="openCreate()">
-        <mat-icon>add</mat-icon> New template
-      </button>
+      @if (isOperator()) {
+        <button mat-flat-button color="primary" (click)="openCreate()">
+          <mat-icon>add</mat-icon> New template
+        </button>
+      }
     </app-page-header>
 
     @if (loading()) {
@@ -31,7 +34,9 @@ import { TemplateFormDialogComponent, TemplateFormDialogData, TemplateFormResult
 
     @if (!loading() && templates().length === 0) {
       <app-empty-state icon="description" title="No templates yet" message="Templates bundle a set of option values you can attach to multiple scopes.">
-        <button mat-stroked-button (click)="openCreate()">Create template</button>
+        @if (isOperator()) {
+          <button mat-stroked-button (click)="openCreate()">Create template</button>
+        }
       </app-empty-state>
     } @else if (templates().length > 0) {
       <div class="table-wrap">
@@ -51,12 +56,14 @@ import { TemplateFormDialogComponent, TemplateFormDialogData, TemplateFormResult
                 <td class="gdhcp-muted">{{ t.description || '—' }}</td>
                 <td>{{ t.is_enabled ? 'Yes' : 'No' }}</td>
                 <td class="actions" (click)="$event.stopPropagation()">
-                  <button mat-icon-button (click)="openEdit(t)" [attr.aria-label]="'Edit ' + t.name">
-                    <mat-icon>edit</mat-icon>
-                  </button>
-                  <button mat-icon-button (click)="remove(t)" [attr.aria-label]="'Delete ' + t.name">
-                    <mat-icon>delete</mat-icon>
-                  </button>
+                  @if (isOperator()) {
+                    <button mat-icon-button (click)="openEdit(t)" [attr.aria-label]="'Edit ' + t.name">
+                      <mat-icon>edit</mat-icon>
+                    </button>
+                    <button mat-icon-button (click)="remove(t)" [attr.aria-label]="'Delete ' + t.name">
+                      <mat-icon>delete</mat-icon>
+                    </button>
+                  }
                 </td>
               </tr>
             }
@@ -78,10 +85,13 @@ import { TemplateFormDialogComponent, TemplateFormDialogData, TemplateFormResult
 })
 export class TemplatesListComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly dialog = inject(MatDialog);
   private readonly confirmSvc = inject(ConfirmDialogService);
   private readonly notify = inject(NotifyService);
   private readonly router = inject(Router);
+
+  readonly isOperator = this.auth.isOperator;
 
   readonly loading = signal(true);
   readonly templates = signal<DHCPTemplate[]>([]);

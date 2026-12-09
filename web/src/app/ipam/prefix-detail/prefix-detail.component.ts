@@ -15,6 +15,7 @@ import { Observable, forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { DHCPScope, IPAMPrefix, PrefixUtilization, Tag, VRF } from '../../shared/models';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { DescriptionFieldComponent } from '../../shared/components/description-field/description-field.component';
@@ -77,24 +78,26 @@ const SUBNET_SIZE_CHOICES = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
     } @else {
     @if (prefix(); as prefix) {
       <app-page-header [title]="prefix.prefix" [breadcrumbs]="breadcrumbs()">
-        <button mat-stroked-button (click)="openEdit(prefix)">
-          <mat-icon>edit</mat-icon>
-          Edit
-        </button>
-        <button mat-stroked-button color="warn" (click)="confirmDelete(prefix)">
-          <mat-icon>delete</mat-icon>
-          Delete
-        </button>
-        <button mat-stroked-button (click)="openAddChild(prefix)">
-          <mat-icon>add</mat-icon>
-          Add child prefix
-        </button>
+        @if (isOperator()) {
+          <button mat-stroked-button (click)="openEdit(prefix)">
+            <mat-icon>edit</mat-icon>
+            Edit
+          </button>
+          <button mat-stroked-button color="warn" (click)="confirmDelete(prefix)">
+            <mat-icon>delete</mat-icon>
+            Delete
+          </button>
+          <button mat-stroked-button (click)="openAddChild(prefix)">
+            <mat-icon>add</mat-icon>
+            Add child prefix
+          </button>
+        }
         @if (scope(); as scope) {
           <a mat-flat-button color="primary" [routerLink]="['/dhcp', 'scopes', scope.id]">
             <mat-icon>dns</mat-icon>
             Open DHCP scope
           </a>
-        } @else {
+        } @else if (isOperator()) {
           <span
             [matTooltip]="
               prefix.prefix_type === 'subnet'
@@ -151,13 +154,13 @@ const SUBNET_SIZE_CHOICES = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
         </div>
         <div class="header-row">
           <span class="label">Description</span>
-          <app-description-field [value]="prefix.description" (save)="saveDescription(prefix, $event)" />
+          <app-description-field [value]="prefix.description" [editable]="isOperator()" (save)="saveDescription(prefix, $event)" />
         </div>
         <div class="header-row">
           <span class="label">Tags</span>
           <app-tag-chips
             [tags]="tags()"
-            [editable]="true"
+            [editable]="isOperator()"
             (tagAdd)="addTag(prefix, $event)"
             (tagRemove)="removeTag(prefix, $event)"
           />
@@ -274,9 +277,9 @@ const SUBNET_SIZE_CHOICES = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
             @if (nextAvailableResult(); as result) {
               <div class="suggestion-row">
                 <span class="gdhcp-mono">{{ result.subnet }}</span>
-                @if (result.available) {
+                @if (result.available && isOperator()) {
                   <button mat-flat-button color="primary" (click)="useSuggestion(prefix, result)">Use this CIDR</button>
-                } @else {
+                } @else if (!result.available) {
                   <span class="gdhcp-muted">No space available at this size.</span>
                 }
               </div>
@@ -296,10 +299,12 @@ const SUBNET_SIZE_CHOICES = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
         </div>
       } @else if (children().length === 0) {
         <app-empty-state icon="account_tree" title="No child prefixes" message="This prefix has no children yet.">
-          <button mat-flat-button color="primary" (click)="openAddChild(prefix)">
-            <mat-icon>add</mat-icon>
-            Add child prefix
-          </button>
+          @if (isOperator()) {
+            <button mat-flat-button color="primary" (click)="openAddChild(prefix)">
+              <mat-icon>add</mat-icon>
+              Add child prefix
+            </button>
+          }
         </app-empty-state>
       } @else {
         <div class="gdhcp-card">
@@ -519,6 +524,7 @@ const SUBNET_SIZE_CHOICES = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
 })
 export class PrefixDetailComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly entityTags = inject(EntityTagsService);
   private readonly ipamExtra = inject(IpamExtraService);
   private readonly dialog = inject(MatDialog);
@@ -526,6 +532,8 @@ export class PrefixDetailComponent {
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+
+  readonly isOperator = this.auth.isOperator;
 
   /** Bound from the `:id` route param via `withComponentInputBinding()`. */
   readonly id = input.required<string>();

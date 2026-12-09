@@ -15,6 +15,7 @@ import { Observable, forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { Tag, VLAN, VLANGroup, VLANStatus } from '../../shared/models';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
@@ -47,10 +48,12 @@ const PAGE_SIZE_OPTIONS = [25, 50, 100];
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-page-header title="VLANs" [breadcrumbs]="[{ label: 'IPAM', link: '/ipam' }, { label: 'VLANs' }]">
-      <button mat-flat-button color="primary" (click)="openCreate()">
-        <mat-icon>add</mat-icon>
-        New VLAN
-      </button>
+      @if (isOperator()) {
+        <button mat-flat-button color="primary" (click)="openCreate()">
+          <mat-icon>add</mat-icon>
+          New VLAN
+        </button>
+      }
     </app-page-header>
 
     <p class="intro gdhcp-muted">
@@ -252,9 +255,12 @@ const PAGE_SIZE_OPTIONS = [25, 50, 100];
 })
 export class VlansListComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly entityTags = inject(EntityTagsService);
   private readonly dialog = inject(MatDialog);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly isOperator = this.auth.isOperator;
 
   readonly columns = ['vid', 'name', 'group', 'status', 'prefixes', 'tags', 'description'];
   readonly statuses: VLANStatus[] = ['active', 'reserved', 'deprecated'];

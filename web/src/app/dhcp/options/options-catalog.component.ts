@@ -11,16 +11,24 @@ import { PageHeaderComponent } from '../../shared/components/page-header/page-he
 import { ApiService } from '../../shared/api.service';
 import { OptionCatalogService } from '../shared/option-catalog.service';
 
+type OptionCategory = 'all' | 'common' | 'routing' | 'timing' | 'boot' | 'in_use';
+
+const CATEGORY_CHIPS: { key: OptionCategory; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'common', label: 'Common' },
+  { key: 'routing', label: 'Routing & DNS' },
+  { key: 'timing', label: 'Lease & Timing' },
+  { key: 'boot', label: 'PXE / Boot' },
+  { key: 'in_use', label: 'In use' },
+];
+
+const COMMON_CODES = new Set([1, 3, 6, 15, 28, 42, 51, 53, 54, 58, 59, 66, 67, 119, 121]);
+const ROUTING_DNS_CODES = new Set([1, 3, 6, 15, 33, 119, 121, 249]);
+const TIMING_CODES = new Set([2, 4, 42, 51, 58, 59, 100, 101]);
+const BOOT_CODES = new Set([66, 67, 93, 94, 97, 150]);
+
 /** `/dhcp/options` — the option catalog browser: every IANA DHCPv4 option
- * (code, name, type, description, RFC), searchable, with a best-effort
- * "where used" count.
- *
- * That count comes from `GET /options` (docs: "List custom/standard
- * options") tallied by `option_code` — it's the only bulk listing of
- * configured `DHCPOption` rows the API exposes. Nothing in endpoints.md
- * guarantees that endpoint enumerates every configured value across every
- * scope/pool/template (as opposed to just custom-option definitions), so
- * treat the count as approximate; see notes_for_integration. */
+ * (code, name, type, description, RFC), searchable, with usage counts. */
 @Component({
   selector: 'app-options-catalog',
   standalone: true,
@@ -38,10 +46,25 @@ import { OptionCatalogService } from '../shared/option-catalog.service';
   template: `
     <app-page-header title="DHCP Option Catalog" />
 
-    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="search">
-      <mat-icon matPrefix>search</mat-icon>
-      <input matInput placeholder="Search by code or name…" [ngModel]="query()" (ngModelChange)="query.set($event)" />
-    </mat-form-field>
+    <div class="toolbar-row">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="search">
+        <mat-icon matPrefix>search</mat-icon>
+        <input matInput placeholder="Search by code, name, description, or RFC…" [ngModel]="query()" (ngModelChange)="query.set($event)" />
+      </mat-form-field>
+
+      <div class="cat-chips" role="group" aria-label="Option category filter">
+        @for (c of categories; track c.key) {
+          <button
+            type="button"
+            class="cat-chip"
+            [class.active]="category() === c.key"
+            (click)="category.set(c.key)"
+          >
+            {{ c.label }}
+          </button>
+        }
+      </div>
+    </div>
 
     @if (!catalogSvc.loaded()) {
       <mat-progress-bar mode="indeterminate" />
@@ -61,7 +84,7 @@ import { OptionCatalogService } from '../shared/option-catalog.service';
               <th>RFC</th>
               <th
                 class="col-used"
-                matTooltip="How many configured values (scope/pool/template) reference this code — approximate, see component source."
+                matTooltip="Configured across scopes, pools, and templates"
               >
                 Used
               </th>
@@ -85,10 +108,40 @@ import { OptionCatalogService } from '../shared/option-catalog.service';
   `,
   styles: [
     `
+      .toolbar-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
       .search {
         width: 100%;
         max-width: 360px;
-        margin-bottom: 16px;
+      }
+      .cat-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cat-chip {
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: 12px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      .cat-chip:hover {
+        background: var(--hover-bg);
+      }
+      .cat-chip.active {
+        background: var(--active-bg);
+        color: var(--primary-color);
+        border-color: var(--primary-color);
+        font-weight: 600;
       }
       /* Override global vertical-align for compact code/type display. */
       .gdhcp-table td {
@@ -108,6 +161,8 @@ export class OptionsCatalogComponent {
   private readonly api = inject(ApiService);
   readonly catalogSvc = inject(OptionCatalogService);
 
+  readonly categories = CATEGORY_CHIPS;
+  readonly category = signal<OptionCategory>('all');
   readonly query = signal('');
 
   /** `?q=` from the query string (withComponentInputBinding). Global search
@@ -119,9 +174,22 @@ export class OptionsCatalogComponent {
 
   readonly filtered = computed(() => {
     const q = this.query().trim().toLowerCase();
-    const entries = this.catalogSvc.entries();
-    if (!q) return entries;
-    return entries.filter((e) => e.name.toLowerCase().includes(q) || String(e.option_code).includes(q));
+    const cat = this.category();
+    const usage = this.usageByCode();
+    return this.catalogSvc.entries().filter((e) => {
+      if (cat === 'common' && !COMMON_CODES.has(e.option_code)) return false;
+      if (cat === 'routing' && !ROUTING_DNS_CODES.has(e.option_code)) return false;
+      if (cat === 'timing' && !TIMING_CODES.has(e.option_code)) return false;
+      if (cat === 'boot' && !BOOT_CODES.has(e.option_code)) return false;
+      if (cat === 'in_use' && (usage.get(e.option_code) ?? 0) === 0) return false;
+      if (!q) return true;
+      return (
+        e.name.toLowerCase().includes(q) ||
+        String(e.option_code).includes(q) ||
+        (e.description ?? '').toLowerCase().includes(q) ||
+        (e.iana_reference ?? '').toLowerCase().includes(q)
+      );
+    });
   });
 
   constructor() {

@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
@@ -14,14 +15,18 @@ import { catchError } from 'rxjs/operators';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { StatusDotComponent } from '../../shared/components/status-dot/status-dot.component';
+import { TagChipsComponent } from '../../shared/components/tag-chips/tag-chips.component';
 import { UtilizationBarComponent } from '../../shared/components/utilization-bar/utilization-bar.component';
 import { ApiService } from '../../shared/api.service';
-import { Cluster, DHCPScope, EntityStatus, ListParams, VRF } from '../../shared/models';
+import { AuthService } from '../../auth/auth.service';
+import { EntityTagsService } from '../../ipam/data-access/entity-tags.service';
+import { Cluster, DHCPScope, EntityStatus, ListParams, Tag, VRF } from '../../shared/models';
 import { NotifyService } from '../shared/notify.service';
 
 interface ScopeRow {
   scope: DHCPScope;
   utilization: { used: number; total: number } | null;
+  tags: Tag[];
   status: EntityStatus;
 }
 
@@ -34,10 +39,12 @@ interface ScopeRow {
     EmptyStateComponent,
     PageHeaderComponent,
     StatusDotComponent,
+    TagChipsComponent,
     UtilizationBarComponent,
     MatButtonModule,
     MatFormFieldModule,
     MatIconModule,
+    MatInputModule,
     MatProgressBarModule,
     MatSelectModule,
     MatSlideToggleModule,
@@ -46,12 +53,19 @@ interface ScopeRow {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-page-header title="DHCP Scopes">
-      <a mat-flat-button color="primary" routerLink="/dhcp/scopes/new">
-        <mat-icon>add</mat-icon> New scope
-      </a>
+      @if (isOperator()) {
+        <a mat-flat-button color="primary" routerLink="/dhcp/scopes/new">
+          <mat-icon>add</mat-icon> New scope
+        </a>
+      }
     </app-page-header>
 
     <div class="filters">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="search-field">
+        <mat-icon matPrefix>search</mat-icon>
+        <input matInput placeholder="Search name or CIDR…" [ngModel]="searchText()" (ngModelChange)="searchText.set($event)" />
+      </mat-form-field>
+
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>VRF</mat-label>
         <mat-select [ngModel]="vrfFilter()" (ngModelChange)="vrfFilter.set($event); load()">
@@ -77,11 +91,13 @@ interface ScopeRow {
       <mat-progress-bar mode="indeterminate" />
     }
 
-    @if (!loading() && rows().length === 0) {
+    @if (!loading() && filteredRows().length === 0) {
       <app-empty-state icon="dns" title="No scopes match these filters" message="Create a scope to start serving DHCP on a subnet.">
-        <a mat-stroked-button routerLink="/dhcp/scopes/new">Create scope</a>
+        @if (isOperator()) {
+          <a mat-stroked-button routerLink="/dhcp/scopes/new">Create scope</a>
+        }
       </app-empty-state>
-    } @else if (rows().length > 0) {
+    } @else if (filteredRows().length > 0) {
       <div class="table-wrap">
         <table class="gdhcp-table">
           <thead>
@@ -97,7 +113,7 @@ interface ScopeRow {
             </tr>
           </thead>
           <tbody>
-            @for (row of rows(); track row.scope.id) {
+            @for (row of filteredRows(); track row.scope.id) {
               <tr class="clickable" (click)="open(row.scope.id)">
                 <td (click)="$event.stopPropagation()">
                   <app-status-dot [status]="row.status" />
@@ -116,16 +132,17 @@ interface ScopeRow {
                 <td (click)="$event.stopPropagation()">
                   <mat-slide-toggle
                     [ngModel]="row.scope.is_enabled"
+                    [disabled]="!isOperator()"
                     (ngModelChange)="toggleEnabled(row.scope, $event)"
                     [attr.aria-label]="'Enable ' + row.scope.name"
                   />
                 </td>
-                <td>
-                  <span
-                    class="gdhcp-muted"
-                    matTooltip="Per-entity tag listing isn't available from the API yet (see notes_for_integration) — manage tags from the scope's Settings tab."
-                    >—</span
-                  >
+                <td (click)="$event.stopPropagation()">
+                  @if (row.tags.length > 0) {
+                    <app-tag-chips [tags]="row.tags" [editable]="false" />
+                  } @else {
+                    <span class="gdhcp-muted">—</span>
+                  }
                 </td>
               </tr>
             }
@@ -138,12 +155,13 @@ interface ScopeRow {
     `
       .filters {
         display: flex;
+        flex-wrap: wrap;
         gap: 12px;
         margin-bottom: 16px;
-        max-width: 480px;
+        max-width: 760px;
       }
       .filters mat-form-field {
-        flex: 1;
+        flex: 1 1 180px;
       }
       tr.clickable {
         cursor: pointer;
@@ -159,16 +177,29 @@ interface ScopeRow {
 })
 export class ScopesListComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
+  private readonly entityTags = inject(EntityTagsService);
   private readonly router = inject(Router);
   private readonly notify = inject(NotifyService);
 
+  readonly isOperator = this.auth.isOperator;
   readonly loading = signal(true);
   readonly vrfs = signal<VRF[]>([]);
   readonly clusters = signal<Cluster[]>([]);
   readonly rows = signal<ScopeRow[]>([]);
 
+  readonly searchText = signal('');
   readonly vrfFilter = signal<string | null>(null);
   readonly clusterFilter = signal<string | null>(null);
+
+  readonly filteredRows = computed(() => {
+    const q = this.searchText().trim().toLowerCase();
+    const all = this.rows();
+    if (!q) return all;
+    return all.filter(
+      (r) => r.scope.name.toLowerCase().includes(q) || r.scope.network.toLowerCase().includes(q),
+    );
+  });
 
   private readonly vrfById = computed(() => new Map(this.vrfs().map((v) => [v.id, v.name])));
   private readonly clusterById = computed(() => new Map(this.clusters().map((c) => [c.id, c.name])));
@@ -217,13 +248,14 @@ export class ScopesListComponent {
       forkJoin({
         utilization: this.api.scopeUtilization(scope.id).pipe(catchError(() => of(null))),
         stats: this.api.scopeStats(scope.id).pipe(catchError(() => of(null))),
+        tags: this.entityTags.list('scope', scope.id).pipe(catchError(() => of([] as Tag[]))),
       }),
     );
 
     forkJoin(requests).subscribe((results) => {
       this.rows.set(
         scopes.map((scope, i) => {
-          const { utilization, stats } = results[i];
+          const { utilization, stats, tags } = results[i];
           const status: EntityStatus = !scope.is_enabled
             ? 'unknown'
             : stats && (stats.nak_count > 0 || stats.no_leases_count > 0)
@@ -231,11 +263,10 @@ export class ScopesListComponent {
               : utilization && utilization.pct >= 80
                 ? 'warn'
                 : 'ok';
-          // Amendment A20: use server's authoritative `available` field; do not recompute as
-          // total - active - reserved, which double-counts leased reservations.
           return {
             scope,
             utilization: utilization ? { used: utilization.total - utilization.available, total: utilization.total } : null,
+            tags,
             status,
           };
         }),

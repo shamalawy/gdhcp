@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -88,6 +88,10 @@ function formatAge(ms: number): string {
             <mat-icon>tune</mat-icon>
             Edit timers
           </button>
+          <button mat-stroked-button color="warn" (click)="deleteCluster(cluster)">
+            <mat-icon>delete</mat-icon>
+            Delete cluster
+          </button>
         }
       </app-page-header>
 
@@ -97,7 +101,16 @@ function formatAge(ms: number): string {
             <span class="field-label">State</span>
             <span class="field-value">
               <app-status-dot [status]="statusOf(state())" [tooltip]="state()" />
-              {{ state() }}
+              {{ stateLabel(state()) }}
+            </span>
+          </div>
+          <div class="overview-field">
+            <span class="field-label">Cluster ID</span>
+            <span class="field-value gdhcp-mono id-copy-row">
+              {{ cluster.id }}
+              <button mat-icon-button class="copy-btn" matTooltip="Copy cluster ID" aria-label="Copy cluster ID" (click)="copyClusterId(cluster.id)">
+                <mat-icon>content_copy</mat-icon>
+              </button>
             </span>
           </div>
           <div class="overview-field">
@@ -418,6 +431,23 @@ function formatAge(ms: number): string {
       .failover-select {
         min-width: 220px;
       }
+
+      .id-copy-row {
+        font-size: 12px;
+      }
+
+      .copy-btn {
+        width: 28px;
+        height: 28px;
+        line-height: 28px;
+        padding: 2px;
+      }
+
+      .copy-btn mat-icon {
+        font-size: 15px;
+        width: 15px;
+        height: 15px;
+      }
     `,
   ],
 })
@@ -425,6 +455,7 @@ export class ClusterDetailComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly snackBar = inject(MatSnackBar);
@@ -467,11 +498,54 @@ export class ClusterDetailComponent implements OnInit {
 
     interval(HEALTH_POLL_MS)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => this.loadHealth());
+      .subscribe(() => {
+        this.loadHealth();
+        this.loadHeartbeats();
+      });
   }
 
   statusOf(state: ClusterState): EntityStatus {
     return statusFor(state);
+  }
+
+  stateLabel(state: ClusterState): string {
+    switch (state) {
+      case 'HEALTHY':
+        return 'Healthy';
+      case 'DEGRADED':
+        return 'Degraded';
+      case 'DOWN':
+        return 'Down';
+      default:
+        return 'Unknown';
+    }
+  }
+
+  copyClusterId(id: string): void {
+    navigator.clipboard?.writeText(id).then(
+      () => this.snackBar.open('Cluster ID copied', 'Dismiss', { duration: 2500 }),
+      () => this.snackBar.open('Could not copy cluster ID', 'Dismiss', { duration: 2500 }),
+    );
+  }
+
+  deleteCluster(cluster: Cluster): void {
+    this.confirmDialog
+      .confirm({
+        title: 'Delete cluster',
+        message: `Delete cluster "${cluster.name}"? Any associated scopes or registered servers must be removed first.`,
+        confirmText: 'Delete',
+        danger: true,
+      })
+      .subscribe((confirmed) => {
+        if (!confirmed) return;
+        this.api.deleteCluster(cluster.id).subscribe({
+          next: () => {
+            this.snackBar.open(`Cluster "${cluster.name}" deleted`, 'Dismiss', { duration: 3000 });
+            void this.router.navigate(['/ha']);
+          },
+          error: (err: unknown) => this.snackBar.open(extractErrorMessage(err), 'Dismiss', { duration: 4000 }),
+        });
+      });
   }
 
   liveAge(server: ClusterHealthServer): string {

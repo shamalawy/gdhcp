@@ -15,6 +15,7 @@ import { Subject, forkJoin, of } from 'rxjs';
 import { catchError, debounceTime, distinctUntilChanged, map } from 'rxjs/operators';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { Tag, VRF } from '../../shared/models';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { EmptyStateComponent } from '../../shared/components/empty-state/empty-state.component';
@@ -58,10 +59,12 @@ const PAGE_SIZE_OPTIONS = [12, 24, 48];
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-page-header title="IPAM — VRFs">
-      <button mat-flat-button color="primary" (click)="openCreate()">
-        <mat-icon>add</mat-icon>
-        New VRF
-      </button>
+      @if (isOperator()) {
+        <button mat-flat-button color="primary" (click)="openCreate()">
+          <mat-icon>add</mat-icon>
+          New VRF
+        </button>
+      }
     </app-page-header>
 
     <div class="explainer gdhcp-card">
@@ -102,10 +105,12 @@ const PAGE_SIZE_OPTIONS = [12, 24, 48];
         title="No VRFs yet"
         message="Create your first VRF to start building an IPAM prefix hierarchy."
       >
-        <button mat-flat-button color="primary" (click)="openCreate()">
-          <mat-icon>add</mat-icon>
-          New VRF
-        </button>
+        @if (isOperator()) {
+          <button mat-flat-button color="primary" (click)="openCreate()">
+            <mat-icon>add</mat-icon>
+            New VRF
+          </button>
+        }
       </app-empty-state>
     } @else {
       <div class="grid">
@@ -119,19 +124,21 @@ const PAGE_SIZE_OPTIONS = [12, 24, 48];
                 </span>
               }
               <span class="spacer"></span>
-              <button mat-icon-button [matMenuTriggerFor]="menu" [attr.aria-label]="'Actions for ' + vrf.name">
-                <mat-icon>more_vert</mat-icon>
-              </button>
-              <mat-menu #menu="matMenu">
-                <button mat-menu-item (click)="openEdit(vrf)">
-                  <mat-icon>edit</mat-icon>
-                  <span>Edit</span>
+              @if (isOperator()) {
+                <button mat-icon-button [matMenuTriggerFor]="menu" [attr.aria-label]="'Actions for ' + vrf.name">
+                  <mat-icon>more_vert</mat-icon>
                 </button>
-                <button mat-menu-item (click)="confirmDelete(vrf)">
-                  <mat-icon>delete</mat-icon>
-                  <span>Delete</span>
-                </button>
-              </mat-menu>
+                <mat-menu #menu="matMenu">
+                  <button mat-menu-item (click)="openEdit(vrf)">
+                    <mat-icon>edit</mat-icon>
+                    <span>Edit</span>
+                  </button>
+                  <button mat-menu-item (click)="confirmDelete(vrf)">
+                    <mat-icon>delete</mat-icon>
+                    <span>Delete</span>
+                  </button>
+                </mat-menu>
+              }
             </div>
 
             <p class="rd gdhcp-mono">{{ vrf.route_distinguisher || 'No route distinguisher' }}</p>
@@ -291,11 +298,14 @@ const PAGE_SIZE_OPTIONS = [12, 24, 48];
 })
 export class IpamOverviewComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly entityTags = inject(EntityTagsService);
   private readonly dialog = inject(MatDialog);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly isOperator = this.auth.isOperator;
 
   readonly skeletonRows = Array.from({ length: 6 }, (_, i) => i);
   readonly pageSizeOptions = PAGE_SIZE_OPTIONS;

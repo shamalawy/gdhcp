@@ -1,32 +1,50 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 
 /** One top-row dashboard metric: icon, label, headline value, and an
- * optional projected slot for a bar / status-dot row / secondary line
- * (e.g. the overall utilization bar, or "3/4 healthy" with a status dot).
- * Renders a skeleton value while `loading` so the row grid never jumps. */
+ * optional projected slot for a bar / status-dot row / secondary line. */
 @Component({
   selector: 'app-stat-card',
   standalone: true,
-  imports: [MatIconModule],
+  imports: [RouterLink, MatIconModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="stat-card gdhcp-card">
-      <div class="stat-icon" [class.stat-icon-alert]="alert()">
-        <mat-icon>{{ icon() }}</mat-icon>
-      </div>
-      <div class="stat-body">
-        <span class="stat-label">{{ label() }}</span>
-        @if (loading()) {
-          <span class="stat-value skeleton" aria-hidden="true">&nbsp;</span>
-        } @else {
-          <span class="stat-value">{{ value() }}</span>
-        }
-        <div class="stat-extra">
-          <ng-content></ng-content>
+    @if (link(); as to) {
+      <a class="stat-card gdhcp-card clickable" [routerLink]="to">
+        <div class="stat-icon" [class.stat-icon-alert]="alert()">
+          <mat-icon>{{ icon() }}</mat-icon>
+        </div>
+        <div class="stat-body">
+          <span class="stat-label">{{ label() }}</span>
+          @if (loading()) {
+            <span class="stat-value skeleton" aria-hidden="true">&nbsp;</span>
+          } @else {
+            <span class="stat-value">{{ value() }}</span>
+          }
+          <div class="stat-extra">
+            <ng-content></ng-content>
+          </div>
+        </div>
+      </a>
+    } @else {
+      <div class="stat-card gdhcp-card">
+        <div class="stat-icon" [class.stat-icon-alert]="alert()">
+          <mat-icon>{{ icon() }}</mat-icon>
+        </div>
+        <div class="stat-body">
+          <span class="stat-label">{{ label() }}</span>
+          @if (loading()) {
+            <span class="stat-value skeleton" aria-hidden="true">&nbsp;</span>
+          } @else {
+            <span class="stat-value">{{ value() }}</span>
+          }
+          <div class="stat-extra">
+            <ng-content></ng-content>
+          </div>
         </div>
       </div>
-    </div>
+    }
   `,
   styles: [
     `
@@ -35,6 +53,17 @@ import { MatIconModule } from '@angular/material/icon';
         align-items: flex-start;
         gap: 12px;
         min-width: 0;
+        text-decoration: none;
+        color: inherit;
+      }
+
+      .stat-card.clickable {
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .stat-card.clickable:hover {
+        border-color: var(--primary-color);
+        background: var(--hover-bg);
       }
 
       .stat-icon {
@@ -107,7 +136,6 @@ export class StatCardComponent {
   readonly label = input.required<string>();
   readonly value = input('—');
   readonly loading = input(false);
-  /** Tints the icon chip red — used for "clusters healthy/total" when some
-   * cluster is unhealthy, etc. */
   readonly alert = input(false);
+  readonly link = input<string | string[] | null>(null);
 }

@@ -26,6 +26,7 @@ import { Subject, forkJoin, of } from 'rxjs';
 import { catchError, debounceTime, distinctUntilChanged, map, switchMap } from 'rxjs/operators';
 
 import { ApiService } from '../../shared/api.service';
+import { AuthService } from '../../auth/auth.service';
 import { SseService } from '../../shared/sse.service';
 import { AddressStatusChipComponent } from '../../shared/components/address-status/address-status.component';
 import { ConfirmDialogService } from '../../shared/components/confirm-dialog/confirm-dialog.component';
@@ -168,7 +169,7 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
       </button>
     </div>
 
-    @if (selectedCount() > 0) {
+    @if (selectedCount() > 0 && isOperator()) {
       <div class="selection-bar">
         <span class="count">{{ selectedCount() }} selected</span>
         <button mat-stroked-button (click)="pinSelected()" [disabled]="busy()">
@@ -215,14 +216,16 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
         <table class="gdhcp-table">
           <thead>
             <tr>
-              <th class="checkbox-cell">
-                <mat-checkbox
-                  [checked]="allOnPageSelected()"
-                  [indeterminate]="someOnPageSelected()"
-                  (change)="toggleAllOnPage($event.checked)"
-                  aria-label="Select all leases on this page"
-                />
-              </th>
+              @if (isOperator()) {
+                <th class="checkbox-cell">
+                  <mat-checkbox
+                    [checked]="allOnPageSelected()"
+                    [indeterminate]="someOnPageSelected()"
+                    (change)="toggleAllOnPage($event.checked)"
+                    aria-label="Select all leases on this page"
+                  />
+                </th>
+              }
               <th>IP</th>
               <th>Status</th>
               <th>MAC</th>
@@ -238,13 +241,15 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
           <tbody>
             @for (lease of leases(); track lease.id) {
               <tr [class.selected]="isSelected(lease.id)">
-                <td class="checkbox-cell">
-                  <mat-checkbox
-                    [checked]="isSelected(lease.id)"
-                    (change)="toggleOne(lease.id, $event.checked)"
-                    [attr.aria-label]="'Select ' + lease.ip_address"
-                  />
-                </td>
+                @if (isOperator()) {
+                  <td class="checkbox-cell">
+                    <mat-checkbox
+                      [checked]="isSelected(lease.id)"
+                      (change)="toggleOne(lease.id, $event.checked)"
+                      [attr.aria-label]="'Select ' + lease.ip_address"
+                    />
+                  </td>
+                }
                 <td class="gdhcp-mono">
                   <a [routerLink]="['/dhcp/leases', lease.id]">{{ lease.ip_address }}</a>
                 </td>
@@ -259,13 +264,15 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
                 }
                 <td>{{ lease.address_status === 'assigned' ? expiresIn(lease) : '—' }}</td>
                 <td class="actions">
-                  <app-pin-button
-                    [state]="lease.reservation_state"
-                    [reservation]="lease.reservation"
-                    [disabled]="busy()"
-                    [label]="lease.ip_address"
-                    (toggle)="togglePin(lease)"
-                  />
+                  @if (isOperator()) {
+                    <app-pin-button
+                      [state]="lease.reservation_state"
+                      [reservation]="lease.reservation"
+                      [disabled]="busy()"
+                      [label]="lease.ip_address"
+                      (toggle)="togglePin(lease)"
+                    />
+                  }
                   <button
                     mat-icon-button
                     [matMenuTriggerFor]="rowMenu"
@@ -279,22 +286,24 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
                       <mat-icon>open_in_new</mat-icon>
                       <span>Open lease</span>
                     </a>
-                    <button mat-menu-item (click)="runAction('renew', lease)">
-                      <mat-icon>autorenew</mat-icon>
-                      <span>Force renew</span>
-                    </button>
-                    <button mat-menu-item (click)="runAction('release', lease)">
-                      <mat-icon>lock_open</mat-icon>
-                      <span>Release</span>
-                    </button>
-                    <button mat-menu-item (click)="runAction('abandon', lease)">
-                      <mat-icon>block</mat-icon>
-                      <span>Abandon</span>
-                    </button>
-                    <button mat-menu-item (click)="runAction('delete', lease)">
-                      <mat-icon>delete</mat-icon>
-                      <span>Delete</span>
-                    </button>
+                    @if (isOperator()) {
+                      <button mat-menu-item (click)="runAction('renew', lease)">
+                        <mat-icon>autorenew</mat-icon>
+                        <span>Force renew</span>
+                      </button>
+                      <button mat-menu-item (click)="runAction('release', lease)">
+                        <mat-icon>lock_open</mat-icon>
+                        <span>Release</span>
+                      </button>
+                      <button mat-menu-item (click)="runAction('abandon', lease)">
+                        <mat-icon>block</mat-icon>
+                        <span>Abandon</span>
+                      </button>
+                      <button mat-menu-item (click)="runAction('delete', lease)">
+                        <mat-icon>delete</mat-icon>
+                        <span>Delete</span>
+                      </button>
+                    }
                   </mat-menu>
                 </td>
               </tr>
@@ -402,11 +411,14 @@ function formatExpiresIn(leaseEnd: string, now: number): string {
 })
 export class LeasesTableComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
   private readonly dialog = inject(MatDialog);
   private readonly confirm = inject(ConfirmDialogService);
   private readonly destroyRef = inject(DestroyRef);
   readonly sse = inject(SseService);
+
+  readonly isOperator = this.auth.isOperator;
 
   /** Set by the pool detail tab to pin the table to one pool; the scope and
    * pool filters and the Pool column are dropped in that mode. */

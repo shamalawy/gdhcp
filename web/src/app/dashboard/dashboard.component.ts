@@ -1,5 +1,11 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { catchError, forkJoin, interval, map, of, switchMap } from 'rxjs';
 
@@ -13,7 +19,7 @@ import { UtilizationChartComponent, ChartRange } from './utilization-chart/utili
 import { TopScopesComponent, TopScopeEntry } from './top-scopes/top-scopes.component';
 import { DhcpActivityComponent } from './dhcp-activity/dhcp-activity.component';
 import { ClusterHealthStripComponent, ClusterHealthStripEntry } from './cluster-health-strip/cluster-health-strip.component';
-import { ChartPoint, ClusterHealth, DHCPStats, DashboardStats, EntityStatus } from '../shared/models';
+import { ChartPoint, ClusterHealth, DHCPScope, DHCPStats, DashboardStats, EntityStatus } from '../shared/models';
 
 const POLL_FALLBACK_MS = 30_000;
 const TOP_SCOPES_REFRESH_MS = 60_000;
@@ -32,6 +38,12 @@ function chartDays(range: ChartRange): number {
   selector: 'app-dashboard',
   standalone: true,
   imports: [
+    FormsModule,
+    RouterLink,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatSelectModule,
     PageHeaderComponent,
     StatCardComponent,
     UtilizationBarComponent,
@@ -43,16 +55,21 @@ function chartDays(range: ChartRange): number {
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-page-header title="Dashboard" />
+    <app-page-header title="Dashboard">
+      <span class="live-pill" [class.live]="sse.connected()" [title]="sse.connected() ? 'Connected to live event stream' : 'Falling back to 30s polling'">
+        <mat-icon>{{ sse.connected() ? 'sensors' : 'sensors_off' }}</mat-icon>
+        {{ sse.connected() ? 'Live' : 'Polling' }}
+      </span>
+    </app-page-header>
 
     <div class="stat-row">
-      <app-stat-card icon="lan" label="Total IPs managed" [value]="formatNumber(stats()?.total_addresses ?? null)" [loading]="statsLoading()">
+      <app-stat-card icon="lan" label="Total IPs managed" [value]="formatNumber(stats()?.total_addresses ?? null)" [loading]="statsLoading()" link="/ipam">
         @if (stats(); as s) {
           <span class="mini-note">{{ formatNumber(usedAddresses(s)) }} used · {{ formatNumber(s.total_available_addresses) }} available</span>
         }
       </app-stat-card>
 
-      <app-stat-card icon="devices" label="Active leases" [value]="formatNumber(activeLeases())" [loading]="activeLeasesLoading()" />
+      <app-stat-card icon="devices" label="Active leases" [value]="formatNumber(activeLeases())" [loading]="activeLeasesLoading()" link="/dhcp/leases" />
 
       <app-stat-card
         icon="donut_large"
@@ -69,7 +86,7 @@ function chartDays(range: ChartRange): number {
         }
       </app-stat-card>
 
-      <app-stat-card icon="dns" label="Scopes" [value]="formatNumber(stats()?.total_scopes ?? null)" [loading]="statsLoading()" />
+      <app-stat-card icon="dns" label="Scopes" [value]="formatNumber(stats()?.total_scopes ?? null)" [loading]="statsLoading()" link="/dhcp/scopes" />
 
       <app-stat-card
         icon="hub"
@@ -77,12 +94,64 @@ function chartDays(range: ChartRange): number {
         [value]="clustersTotal() > 0 ? clustersHealthy() + ' / ' + clustersTotal() : '—'"
         [loading]="clustersLoading()"
         [alert]="clustersTotal() > 0 && clustersHealthy() < clustersTotal()"
+        link="/ha"
       >
         @if (clustersTotal() > 0) {
           <app-status-dot [status]="clusterFleetStatus()" />
         }
       </app-stat-card>
     </div>
+
+    @if (!statsLoading() && (stats()?.total_scopes ?? 0) === 0) {
+      <section class="quickstart gdhcp-card">
+        <div class="qs-head">
+          <div>
+            <h2>Get started with gdhcp</h2>
+            <p class="qs-sub">Follow these three steps to start serving DHCP leases and tracking IP space.</p>
+          </div>
+          <a mat-stroked-button routerLink="/docs">
+            <mat-icon>menu_book</mat-icon>
+            Open Guide
+          </a>
+        </div>
+        <div class="qs-steps">
+          <a class="qs-step" routerLink="/ipam">
+            <span class="qs-num">1</span>
+            <div>
+              <strong>Create a VRF &amp; subnet</strong>
+              <span>Define your IP address hierarchy and VLAN mapping in IPAM.</span>
+            </div>
+          </a>
+          <a class="qs-step" routerLink="/dhcp/scopes/new">
+            <span class="qs-num">2</span>
+            <div>
+              <strong>Create a DHCP scope &amp; pool</strong>
+              <span>Attach an address pool, gateway, and DNS options to a subnet.</span>
+            </div>
+          </a>
+          <a class="qs-step" routerLink="/ha">
+            <span class="qs-num">3</span>
+            <div>
+              <strong>Configure HA clusters</strong>
+              <span>Register primary/standby nodes and a virtual IP for automatic failover.</span>
+            </div>
+          </a>
+        </div>
+      </section>
+    }
+
+    @if (scopesList().length > 0) {
+      <div class="scope-focus-bar">
+        <span class="scope-focus-label">Inspecting scope telemetry:</span>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="scope-focus-select">
+          <mat-select [ngModel]="activeScopeId()" (ngModelChange)="onScopeChange($event)" aria-label="Select scope for telemetry">
+            @for (scope of scopesList(); track scope.id) {
+              <mat-option [value]="scope.id">{{ scope.name }} ({{ scope.network }})</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      </div>
+    }
 
     <div class="main-grid">
       <app-utilization-chart [points]="chartPoints()" [loading]="chartLoading()" [range]="chartRange()" (rangeChange)="onRangeChange($event)" />
@@ -129,12 +198,131 @@ function chartDays(range: ChartRange): number {
         color: var(--status-error);
         font-weight: 600;
       }
+
+      .live-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--bg-secondary);
+        color: var(--text-secondary);
+        border: 1px solid var(--border-color);
+      }
+
+      .live-pill mat-icon {
+        font-size: 15px;
+        width: 15px;
+        height: 15px;
+      }
+
+      .live-pill.live {
+        background: color-mix(in srgb, var(--status-ok) 14%, transparent);
+        color: var(--status-ok);
+        border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+      }
+
+      .quickstart {
+        margin-bottom: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .qs-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .qs-head h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      .qs-sub {
+        margin: 2px 0 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .qs-steps {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+
+      .qs-step {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        text-decoration: none;
+        color: inherit;
+        background: var(--bg-secondary);
+      }
+
+      .qs-step:hover {
+        border-color: var(--primary-color);
+        background: var(--hover-bg);
+      }
+
+      .qs-step strong {
+        display: block;
+        font-size: 13px;
+        color: var(--text-primary);
+      }
+
+      .qs-step span:not(.qs-num) {
+        display: block;
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .qs-num {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: var(--primary-color);
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+        flex: 0 0 auto;
+      }
+
+      .scope-focus-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+
+      .scope-focus-label {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .scope-focus-select {
+        min-width: 260px;
+      }
     `,
   ],
 })
 export class DashboardComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiService);
-  private readonly sse = inject(SseService);
+  readonly sse = inject(SseService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -160,6 +348,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   readonly topScopes = signal<TopScopeEntry[]>([]);
   readonly topScopesLoading = signal(true);
+
+  readonly scopesList = signal<DHCPScope[]>([]);
+  readonly selectedScopeId = signal<string | null>(null);
+  readonly activeScopeId = computed(() => this.selectedScopeId() ?? this.primaryScopeId());
 
   readonly clusterEntries = signal<ClusterHealthStripEntry[]>([]);
   readonly clustersLoading = signal(true);
@@ -229,6 +421,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.loadChart(range);
   }
 
+  onScopeChange(scopeId: string): void {
+    this.selectedScopeId.set(scopeId);
+    this.loadChart(this.chartRange());
+    this.loadDhcpStats();
+  }
+
   formatNumber(n: number | null): string {
     return n === null || n === undefined ? '—' : n.toLocaleString();
   }
@@ -283,7 +481,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   private loadChart(range: ChartRange): void {
-    const scopeId = this.primaryScopeId();
+    const scopeId = this.activeScopeId();
     if (!scopeId) {
       this.chartPoints.set([]);
       this.chartLoading.set(false);
@@ -300,7 +498,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   private loadDhcpStats(): void {
-    const scopeId = this.primaryScopeId();
+    const scopeId = this.activeScopeId();
     if (!scopeId) {
       this.dhcpStats.set(null);
       this.dhcpStatsLoading.set(false);
@@ -322,6 +520,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
       .listScopes({ limit: 50 })
       .pipe(
         switchMap((res) => {
+          this.scopesList.set(res.items);
           if (res.items.length === 0) return of([] as (TopScopeEntry | null)[]);
           return forkJoin(
             res.items.map((scope) =>

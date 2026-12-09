@@ -173,8 +173,18 @@ a {
 .gdhcp-card {
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 16px;
+}
+
+.gdhcp-table tbody tr:hover {
+  background: var(--hover-bg);
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
 }
 
 .gdhcp-muted {
